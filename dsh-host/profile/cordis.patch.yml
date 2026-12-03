@@ -1,4 +1,4 @@
-# WeiAssist's dsh profile patch (dsh 0.2.2-rc.1: dsh --profile weiassist, created from the shipped headless template).
+# WeiAssist's dsh profile patch (dsh 0.2.2-rc.5: dsh --profile weiassist, created from the shipped headless template).
 # dsh runs as one of the app's AI cores: the bridge plugin connects to the app and runs its sessions.
 # Sessions keep dsh's own capabilities (its tools, subagents, web, todo, plan mode, skills) and get the app's
 # tools (its catalog) on top; the bridge gates every call through the app.
