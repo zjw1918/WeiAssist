@@ -118,7 +118,7 @@ entry in the registry.
 
 ### DeepSeek Harness (prototype)
 
-`:core-dsh` (`DshEngine`) runs [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.2.2-rc.1
+`:core-dsh` (`DshEngine`) runs [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.2.2-rc.5
 (dsh). Settings → AI engine sets it up and chooses it; debug builds can also choose it with `--es core dsh`.
 
 ```

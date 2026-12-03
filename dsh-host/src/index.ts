@@ -555,7 +555,8 @@ export class Bridge {
 
 	/**
 	 * Nothing of the session runs: say idle once the work is really over, as dsh's own hosts decide it (dsh-headless,
-	 * dsh-acp): the agent is idle, waitForChildren finds no subagent left to wait for, and nothing happened since.
+	 * dsh-acp): the agent is idle, waitForTreeWork finds no subagent work left to wait for, and nothing happened since.
+	 * (dsh before 0.2.2-rc.5 calls it waitForChildren; a user may pick such a version.)
 	 * A subagent that just finished hands its result to the agent a moment later, and that wakes it for another turn:
 	 * idle before that would end the app's run while dsh goes on.
 	 */
@@ -563,11 +564,14 @@ export class Bridge {
 		if (s.settling) return;
 		s.settling = true;
 		try {
-			const subagents = this.ctx.get("subagents") as { waitForChildren(agent: unknown): Promise<boolean> } | undefined;
+			const subagents = this.ctx.get("subagents") as {
+				waitForTreeWork?(agent: unknown): Promise<boolean>;
+				waitForChildren?(agent: unknown): Promise<boolean>;
+			} | undefined;
 			while (true) {
 				await s.agent.whenIdle();
 				const seq = s.agent.session.seq;
-				const children = await subagents?.waitForChildren(s.agent);
+				const children = await (subagents?.waitForTreeWork ?? subagents?.waitForChildren)?.call(subagents, s.agent);
 				// Woken again (a result came in): it says idle when that work is over.
 				if (s.running.size > 0 || this.sessions.get(session) !== s) return;
 				if (!children && s.agent.status === "idle" && s.agent.session.seq === seq) break;
