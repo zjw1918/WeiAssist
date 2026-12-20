@@ -281,7 +281,12 @@ private fun TurnHeader(turn: ChatBlock.Turn, session: SessionState, onProcess: (
     val onClick = { onProcess(turn.key) }
     // A part of the run split off by a message, its subagents still working: it goes on as long as the run does.
     if (turn.live || turn.waiting) ProcessHeader(turn, session.status, session.thinkingSince != null, session.run, rememberNow(true), onClick, modifier)
-    else ProcessHeader(turn, SessionStatus.Idle, false, turn.stats, 0L, onClick, modifier)
+    else Column(modifier) {
+        ProcessHeader(turn, SessionStatus.Idle, false, turn.stats, 0L, onClick)
+        // What the user allowed or declined stays in sight when the steps fold away (all of it is in the sheet).
+        val decided = remember(turn.process) { decisionsOf(turn.process).takeLast(MAX_DECISIONS) }
+        decided.forEach { DecisionLine(it, Modifier.padding(start = 26.dp, top = 2.dp)) }
+    }
 }
 
 @Composable
@@ -289,6 +294,31 @@ private fun TurnFooterRow(turn: ChatBlock.Turn, session: SessionState, onStats: 
     val onClick = { onStats(turn.key) }
     if (turn.live) TurnFooter(turn, session.run, onClick, modifier)
     else TurnFooter(turn, turn.stats, onClick, modifier)
+}
+
+private const val MAX_DECISIONS = 3
+
+/** What the user answered when the app asked during [process], in order, its subagents' steps included. */
+fun decisionsOf(process: List<ChatItem>): List<com.lanqi.weiassist.agent.Decision> = process.flatMap { item ->
+    when (item) {
+        is ChatItem.Step -> listOfNotNull(item.decision)
+        is ChatItem.Subagent -> decisionsOf(item.items)
+        else -> emptyList()
+    }
+}
+
+/** "You declined: Delete", as the user answered when the app asked. */
+@Composable
+fun decisionText(d: com.lanqi.weiassist.agent.Decision): String =
+    stringResource(if (d.allowed) R.string.decision_allowed else R.string.decision_declined, d.label.ifBlank { stringResource(R.string.decision_unread) })
+
+@Composable
+fun DecisionLine(d: com.lanqi.weiassist.agent.Decision, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(if (d.allowed) R.drawable.ic_check_circle else R.drawable.ic_cancel, null, Modifier.size(12.dp), tint = if (d.allowed) c.primary else c.error)
+        Text(decisionText(d), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
+    }
 }
 
 /** A file a turn changed: its [path], and every change made to it in order (by the agent or its subagents). */
@@ -559,7 +589,10 @@ private fun LiveProcess(turn: ChatBlock.Turn, session: SessionState, modifier: M
         shown.forEachIndexed { i, line ->
             val current = i == shown.lastIndex && session.thinkingSince == null && session.status == SessionStatus.Running
             when (line) {
-                is ProcessLine.Steps -> StepLine(line, shimmering = current && line.running)
+                is ProcessLine.Steps -> Column {
+                    StepLine(line, shimmering = current && line.running)
+                    line.steps.mapNotNull { it.decision }.forEach { DecisionLine(it, Modifier.padding(start = 22.dp, top = 2.dp)) }
+                }
                 is ProcessLine.Said -> Text(
                     remember(line.text) { com.lanqi.weiassist.agent.Markdown.plain(line.text).replace('\n', ' ') },
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -773,6 +806,7 @@ private fun StepsEntry(line: ProcessLine.Steps) {
                         style = MaterialTheme.typography.labelSmall, color = c.primary, maxLines = 1,
                     )
                 }
+                st.decision?.let { DecisionLine(it, Modifier.padding(start = 20.dp)) }
             }
         }
     }

@@ -429,6 +429,10 @@
     <string name="tool_glob">Find files</string>
     <string name="tool_ls">List a folder</string>
     <string name="plan_progress">Plan · %1$d of %2$d</string>
+    <string name="plan_left">Not marked done: %1$s</string>
+    <string name="decision_allowed">You allowed: %1$s</string>
+    <string name="decision_declined">You declined: %1$s</string>
+    <string name="decision_unread">a tap on something the app hides</string>
     <string name="plan_done">done</string>
     <string name="tool_todo">Update the to-do list</string>
     <string name="tool_interrupt_agent">Stop a subagent</string>

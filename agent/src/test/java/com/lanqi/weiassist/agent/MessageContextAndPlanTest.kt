@@ -86,6 +86,36 @@ class MessageContextAndPlanTest {
         assertFalse(SessionStore.summaryJson(idle.summary).has("plan"))
     }
 
+    @Test fun `what the user allowed or declined stays with the step and the plan's step, and is saved`() {
+        fun ev(type: String, tool: String) = JSONObject().put("type", type).put("tool", tool)
+        fun tap(id: Int) = JSONObject().put("id", id)
+        val idle = SessionState(SessionSummary("s1", "", phone = true, status = SessionStatus.Running, createdAt = 0, updatedAt = 0))
+        var s = SessionReducer.reduce(idle, ev("tool_start", "native_todo_write").put("args", todos("Make it" to "completed", "Delete it" to "in_progress")), now = 1)
+        s = SessionReducer.reduce(s, ev("tool_end", "native_todo_write").put("output", "ok"), now = 2)
+        s = SessionReducer.reduce(s, ev("tool_start", "native_tap").put("args", tap(10)), now = 3)
+        s = SessionReducer.reduce(s, ev("decision", "tap").put("args", tap(10)).put("label", "Delete").put("allowed", false), now = 4)
+        s = SessionReducer.reduce(s, ev("tool_end", "native_tap").put("isError", true).put("output", "declined"), now = 5)
+        val no = Decision("Delete", allowed = false)
+        val step = s.items.last() as ChatItem.Step
+        assertEquals(no, step.decision)
+        assertEquals(false, step.ok)
+        assertEquals(listOf(emptyList(), listOf(no)), s.summary.plan.map { it.decisions })
+        // Saved and read back.
+        assertEquals(step, SessionStore.itemFrom(SessionStore.itemJson(step)))
+        assertEquals(s.summary.plan, SessionStore.summaryFrom(SessionStore.summaryJson(s.summary)).plan)
+        // The model's next list keeps it, can't make one up, and a new plan after a finished one starts clean.
+        val forged = todos("Delete it" to "completed", "Say so" to "in_progress")
+        forged.getJSONArray("todos").getJSONObject(1).put("decisions", JSONArray().put(Decision("Pay", true).toJson()))
+        s = SessionReducer.reduce(s, ev("tool_start", "todo_write").put("args", forged), now = 6)
+        assertEquals(listOf(listOf(no), emptyList()), s.summary.plan.map { it.decisions })
+        s = SessionReducer.reduce(s, ev("tool_start", "todo_write").put("args", todos("Delete it" to "completed")), now = 7)
+        s = SessionReducer.reduce(s, ev("tool_start", "todo_write").put("args", todos("Delete it" to "pending")), now = 8)
+        assertTrue(s.summary.plan.single().decisions.isEmpty())
+        // With no such step or section, nothing breaks and no section appears.
+        val none = SessionReducer.reduce(idle, ev("decision", "tap").put("subagent", "c9").put("label", "Send").put("allowed", true), now = 1)
+        assertTrue(none.items.isEmpty())
+    }
+
     @Test fun `the plan's answer says how far along it is`() {
         val plan = Plan.parse(todos("a" to "completed", "b" to "in_progress", "c" to "pending", "" to "pending", "d" to "weird"))!!
         assertEquals(4, plan.size)

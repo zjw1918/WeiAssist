@@ -424,6 +424,10 @@
     <string name="tool_glob">查找文件</string>
     <string name="tool_ls">列出文件夹</string>
     <string name="plan_progress">计划 · %1$d/%2$d</string>
+    <string name="plan_left">未标记完成：%1$s</string>
+    <string name="decision_allowed">你已允许：%1$s</string>
+    <string name="decision_declined">你已拒绝：%1$s</string>
+    <string name="decision_unread">点一个应用隐藏的位置</string>
     <string name="plan_done">已完成</string>
     <string name="tool_todo">更新待办</string>
     <string name="tool_interrupt_agent">停止子智能体</string>

@@ -15,7 +15,7 @@ object SessionReducer {
     /** [friendly] turns a provider error into advice for the user (localized by the caller). */
     /** A subagent's own events (DeepSeek Harness marks them with its id): they go to its section, see [subagent]. */
     private val SUBAGENT_EVENTS = setOf(
-        "thinking_start", "thinking_delta", "thinking_end", "text_delta", "assistant_end", "tool_start", "tool_end", "subagent_status",
+        "thinking_start", "thinking_delta", "thinking_end", "text_delta", "assistant_end", "tool_start", "tool_end", "subagent_status", "decision",
     )
 
     /** How dsh's settlement notice introduces the subagent's closing text. */
@@ -54,6 +54,17 @@ object SessionReducer {
     /** The tool an event is about, by its bare name: steps, labels and saved chats don't carry the native_ prefix. */
     private fun toolOf(m: JSONObject) = ToolNames.bare(m.optString("tool"))
 
+    private fun decisionOf(m: JSONObject) = Decision(m.optString("label"), m.optBoolean("allowed"))
+
+    /** [items] with [d] on the open step the app asked about: the one with the event's tool and arguments, else the tool's last. */
+    private fun decided(items: List<ChatItem>, m: JSONObject, d: Decision): List<ChatItem> {
+        val detail = stepDetail(toolOf(m), m.optJSONObject("args"))
+        fun last(match: (ChatItem.Step) -> Boolean) =
+            items.indexOfLast { it is ChatItem.Step && it.ok == null && it.tool == toolOf(m) && it.decision == null && match(it) }
+        val i = last { it.detail == detail }.takeIf { it >= 0 } ?: last { true }
+        return if (i < 0) items else items.toMutableList().also { it[i] = (it[i] as ChatItem.Step).copy(decision = d) }
+    }
+
     private fun own(s: SessionState, m: JSONObject, now: Long, friendly: (String) -> String): SessionState = when (m.optString("type")) {
         // Text after reasoning: the reasoning is over even if its end got lost.
         "text_delta" -> s.endThinking(null, now).copy(streaming = s.streaming + m.optString("delta"))
@@ -75,7 +86,7 @@ object SessionReducer {
             val args = m.optJSONObject("args")
             val app = if (toolOf(m) == "open_app") args?.optString("app") else null
             // The agent's plan, from either core's todo_write (each call is the whole list).
-            val plan = if (toolOf(m) == "todo_write") Plan.parse(args) else null
+            val plan = if (toolOf(m) == "todo_write") Plan.parse(args)?.let { Plan.carry(s.summary.plan, it) } else null
             s.endThinking(null, now).add(step(toolOf(m), args), now)
                 .copy(run = s.run?.let { it.copy(steps = it.steps + 1) })
                 .let { if (app != null) it.copy(summary = it.summary.copy(app = app)) else it }
@@ -94,6 +105,11 @@ object SessionReducer {
             // The screen's app line: at the start of read_screen, after "Screen now:" for an action.
             val app = APP_LINE.find(output)?.groupValues?.get(1)
             s.copy(items = items, summary = if (app != null) s.summary.copy(app = app) else s.summary).trace("  ${if (ok) "✓" else "✗"} $out")
+        }
+        // The user allowed or declined what the app asked about (from the app, not a core): kept with the step, and the plan's.
+        "decision" -> decisionOf(m).let { d ->
+            s.copy(items = decided(s.items, m, d), summary = s.summary.copy(plan = Plan.decided(s.summary.plan, d)))
+                .trace("  user ${if (d.allowed) "allowed" else "declined"} · ${d.label}")
         }
         "configured" -> s.context(m.optLong("contextTokens", -1), m.optInt("contextWindow")).trace("configured · ${m.optString("model")} · thinking=${m.optString("thinkingLevel")} → ${m.optString("baseUrl")} · auth=${m.optString("auth")} · history=${m.optInt("messages")}" +
             (m.optJSONArray("skipped")?.takeIf { it.length() > 0 }?.let { " · the core's own: ${it.join(", ")}" } ?: ""))
@@ -150,6 +166,8 @@ object SessionReducer {
 
     /** [m] is a subagent's own event: it changes that subagent's section only (its steps count toward the run). */
     private fun subagent(s: SessionState, id: String, m: JSONObject, now: Long): SessionState {
+        // About a step of its section; never a new section for it.
+        if (m.optString("type") == "decision" && s.items.none { it is ChatItem.Subagent && it.id == id }) return s
         val n = s.withSubagent(id, now) { k ->
             when (m.optString("type")) {
                 "thinking_start" -> k.endThinking(null, now).copy(thinking = "", thinkingSince = now)
@@ -170,6 +188,7 @@ object SessionReducer {
                         }
                     })
                 }
+                "decision" -> k.copy(items = decided(k.items, m, decisionOf(m)))
                 "subagent_status" -> m.optBoolean("running").let { on -> (if (on) k else k.endThinking(null, now)).copy(running = on) }
                 else -> k
             }

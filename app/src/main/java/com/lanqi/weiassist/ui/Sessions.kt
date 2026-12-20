@@ -618,7 +618,7 @@ fun SessionScreen(vm: AppViewModel, session: SessionState?) {
                 if (asking == null) CommandSuggestions(vm.reply, commands[s.core].orEmpty(), { vm.reply = it }, Modifier.padding(bottom = 8.dp))
                 DictationBar(vm.dictation, DictationTarget.Reply)
                 // The agent's plan, while steps remain.
-                if (com.lanqi.weiassist.agent.Plan.open(s.plan)) PlanCard(s.id, s.plan, Modifier.padding(bottom = 8.dp))
+                if (com.lanqi.weiassist.agent.Plan.open(s.plan)) PlanCard(s.id, s.plan, active = s.status.active, Modifier.padding(bottom = 8.dp))
                 val jobs by vm.backgroundJobs.collectAsStateWithLifecycle()
                 jobs.filter { it.session == s.id }.forEach { BackgroundJobCard(it, vm, Modifier.padding(bottom = 8.dp)) }
                 // What the model left running (a tmux server or build, a process started with &): seen, followed and stoppable here.

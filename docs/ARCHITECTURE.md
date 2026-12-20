@@ -86,6 +86,8 @@ turns a core's features off because another core lacks them. The contract is in 
   `ToolRouter` checks that the session has the tool, shapes the arguments for the part of the app that does the
   work, and shapes the result (a screenshot becomes an image). A new tool is an entry in the catalog plus a
   route in `ToolRouter`; no core changes.
+- **What the user decided** (allowed or declined when the app asked before a risky tap or a deletion) is kept by the app
+  with the step and with the plan's step (`Decision`), and shown in both; a question stopped or timed out is no decision.
 - **Tool names:** what the app itself does on Android is named `native_…` (`native_web_fetch`, `native_tap`), so the
   model and the logs tell it from a core's own tools; `bash` has no prefix, as it runs in Termux. Inside the app
   (safety checks, router, step labels, saved chats) a tool goes by its bare name (`ToolNames.bare`).

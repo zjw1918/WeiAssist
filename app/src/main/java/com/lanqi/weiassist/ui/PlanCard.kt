@@ -33,9 +33,12 @@ import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.PlanItem
 import com.lanqi.weiassist.agent.PlanItem.Status
 
-/** The agent's plan above the message box: how far along, and the step it is on; a tap shows every step. */
+/**
+ * The agent's plan above the message box: how far along, and the step it is on; a tap shows every step. With no run
+ * [active] (it ended, was stopped or declined, or the model didn't update its plan), no step reads as being worked on.
+ */
 @Composable
-fun PlanCard(session: String, plan: List<PlanItem>, modifier: Modifier = Modifier) {
+fun PlanCard(session: String, plan: List<PlanItem>, active: Boolean, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     var open by rememberSaveable(session) { mutableStateOf(false) }
     val done = plan.count { it.status == Status.Completed }
@@ -45,28 +48,32 @@ fun PlanCard(session: String, plan: List<PlanItem>, modifier: Modifier = Modifie
             .clickable { open = !open }.padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AppIcon(R.drawable.ic_check_circle, null, Modifier.size(16.dp), tint = c.primary)
+            AppIcon(R.drawable.ic_check_circle, null, Modifier.size(16.dp), tint = if (active) c.primary else c.outline)
             Spacer(Modifier.width(10.dp))
             Text(stringResource(R.string.plan_progress, done, plan.size), style = MaterialTheme.typography.labelLarge, color = c.onSurface)
             if (!open && now != null) {
                 Spacer(Modifier.width(10.dp))
-                Text(now.activeForm.ifEmpty { now.content }, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
+                Text(if (active) now.activeForm.ifEmpty { now.content } else now.decisions.lastOrNull()?.takeIf { !it.allowed }?.let { decisionText(it) } ?: stringResource(R.string.plan_left, now.content), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             } else Spacer(Modifier.weight(1f))
             AppIcon(R.drawable.ic_chevron_right, null, Modifier.size(18.dp).rotate(if (open) 90f else 0f), tint = c.onSurfaceVariant)
         }
         if (open) Column(Modifier.padding(top = 8.dp)) {
-            plan.forEach { item -> PlanRow(item) }
+            plan.forEach { item ->
+                PlanRow(item, active)
+                item.decisions.forEach { DecisionLine(it, Modifier.padding(start = 26.dp, bottom = 3.dp)) }
+            }
         }
     }
 }
 
 @Composable
-private fun PlanRow(item: PlanItem) {
+private fun PlanRow(item: PlanItem, active: Boolean) {
     val c = MaterialTheme.colorScheme
+    val status = if (item.status == Status.InProgress && !active) Status.Pending else item.status
     Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-            when (item.status) {
+            when (status) {
                 Status.Completed -> AppIcon(R.drawable.ic_check_circle, stringResource(R.string.plan_done), Modifier.size(16.dp), tint = c.primary)
                 Status.InProgress -> Box(Modifier.size(12.dp).clip(CircleShape).background(c.primary))
                 Status.Pending -> Box(Modifier.size(12.dp).border(1.5.dp, c.outline, CircleShape))
@@ -74,10 +81,10 @@ private fun PlanRow(item: PlanItem) {
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            if (item.status == Status.InProgress) item.activeForm.ifEmpty { item.content } else item.content,
+            if (status == Status.InProgress) item.activeForm.ifEmpty { item.content } else item.content,
             style = MaterialTheme.typography.bodyMedium,
             color = if (item.status == Status.Completed) c.onSurfaceVariant else c.onSurface,
-            fontWeight = if (item.status == Status.InProgress) FontWeight.Medium else null,
+            fontWeight = if (status == Status.InProgress) FontWeight.Medium else null,
             textDecoration = if (item.status == Status.Completed) TextDecoration.LineThrough else null,
         )
     }

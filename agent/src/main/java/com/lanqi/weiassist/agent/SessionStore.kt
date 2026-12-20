@@ -118,6 +118,7 @@ class SessionStore(root: File) {
                     JSONObject().put("old", c.old).put("new", c.new).also { o -> if (c.cut) o.put("cut", true) }
                 })) }
                 .also { if (i.output.isNotEmpty()) it.put("output", i.output) }
+                .also { if (i.decision != null) it.put("decision", i.decision.toJson()) }
             is ChatItem.Command -> JSONObject().put("k", "command").put("line", i.line).put("ok", i.ok ?: JSONObject.NULL).put("result", i.result)
             is ChatItem.Thinking -> JSONObject().put("k", "thinking").put("text", i.text).put("ms", i.ms)
             is ChatItem.Trigger -> JSONObject().put("k", "trigger").put("source", i.source).put("text", i.text)
@@ -147,7 +148,7 @@ class SessionStore(root: File) {
                 SessionReducer.resultLine(o.optString("result")), o.optInt("screen"),
                 o.optJSONArray("changes")?.let { a -> (0 until a.length()).map { k ->
                     a.getJSONObject(k).let { c -> FileChange(c.optString("old"), c.optString("new"), c.optBoolean("cut")) }
-                } }.orEmpty(), o.optString("output"))
+                } }.orEmpty(), o.optString("output"), Decision.fromJson(o.optJSONObject("decision")))
             "thinking" -> ChatItem.Thinking(o.optString("text"), o.optLong("ms"))
             // Saved before its core answered: the process ended before it did.
             "command" -> ChatItem.Command(o.getString("line"), if (o.isNull("ok")) false else o.getBoolean("ok"), o.optString("result"))

@@ -236,7 +236,12 @@ class AgentController(context: Context) {
      */
     val commands = SessionCommands(
         sessions,
-        confirm = { title, detail -> AgentAccessibilityService.instance?.confirm(title, "", "", detail, danger = true) ?: false },
+        confirm = { caller, args, title, detail ->
+            val card = AgentAccessibilityService.instance
+            val ok = card?.confirm(title, "", "", detail, danger = true) ?: false
+            if (answered(card, ok)) sessions.decided(caller, "delete_session", args, "", title.trimEnd('?', '？'), ok)
+            ok
+        },
         confirmDeleteTitle = { appContext.getString(R.string.confirm_delete_session, it) },
     )
 
@@ -289,8 +294,10 @@ class AgentController(context: Context) {
                     // Say which: the user stopped it, or its task is over (not the user's doing).
                     if (sessions.stoppedByUser(id)) "Stopped by the user." else "This session's task has ended, so nothing may run now.",
                 )
-                summary?.phone == true ->
-                    phoneTools.check(id, tool, m.optJSONObject("args") ?: JSONObject()) { c -> confirmTap(id, c) }?.let(::block)
+                summary?.phone == true -> {
+                    val args = m.optJSONObject("args") ?: JSONObject()
+                    phoneTools.check(id, tool, args) { c -> confirmTap(id, c) { ok -> sessions.decided(id, tool, args, m.optString("subagent"), if (c.blind) "" else c.label, ok) } }?.let(::block)
+                }
                 // The supervisor may start a few sessions per request; past that it is told to ask (the run goes on).
                 summary?.supervisor == true && tool == "create_session" && creates.merge(id, 1, Int::plus)!! > ToolRouter.MAX_CREATES ->
                     block(ToolRouter.TOO_MANY_CREATES, terminate = false)
@@ -457,28 +464,38 @@ class AgentController(context: Context) {
 
     /**
      * Ask the user to allow a tap on an irreversible button (or a blind one): on the phone's overlay card and,
-     * for a conversation from Telegram, in its chat. The first answer wins.
+     * for a conversation from Telegram, in its chat. The first answer wins. [decided] is told the user's answer, and
+     * nothing when there was none (stopped, out of time, nobody to ask).
      */
-    private suspend fun confirmTap(id: String, c: com.lanqi.weiassist.phone.PhoneTools.Confirmation): Boolean {
+    private suspend fun confirmTap(id: String, c: com.lanqi.weiassist.phone.PhoneTools.Confirmation, decided: suspend (Boolean) -> Unit): Boolean {
         val detail = if (c.typed.isEmpty()) appContext.getString(R.string.confirm_nothing_typed) else c.typed.joinToString("\n")
         val title = sessions.summary(id)?.title.orEmpty()
         val head = if (c.blind) appContext.getString(R.string.confirm_title_blind)
         else appContext.getString(R.string.confirm_title, c.label)
         val question = if (title.isBlank()) head else "$head\n· $title"
         val payment = !c.blind && Confirmations.isPayment(c.label)
+        val said = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
         val asks = listOfNotNull<suspend () -> Boolean?>(
             AgentAccessibilityService.instance?.let { card ->
-                suspend { card.confirm(head, title, appContext.getString(R.string.confirm_typed), detail, danger = payment || c.blind) }
+                suspend {
+                    card.confirm(head, title, appContext.getString(R.string.confirm_typed), detail, danger = payment || c.blind)
+                        .also { if (answered(card, it)) said.set(it) }
+                }
             },
-            if (gateway.canAsk(id)) suspend { gateway.confirm(id, "$question\n\n$detail", payment) } else null,
+            if (gateway.canAsk(id)) suspend { gateway.confirm(id, "$question\n\n$detail", payment).also { if (it != null) said.set(it) } } else null,
         )
-        return if (asks.isEmpty()) false
+        val ok = if (asks.isEmpty()) false
         else Confirmations.first(
             // Stopped meanwhile: nobody needs to answer any more (the questions are withdrawn).
             asks + suspend { sessions.summaries.first { l -> l.none { it.id == id && it.status.active } }; false },
             timeoutMs = if (asks.size > 1) REMOTE_CONFIRM_MS else null,
         )
+        if (said.get() == ok) decided(ok)
+        return ok
     }
+
+    /** Whether [ok] from [card] is the user's answer: a service that went away closes its cards as not allowed. */
+    private fun answered(card: AgentAccessibilityService?, ok: Boolean) = ok || card != null && AgentAccessibilityService.instance === card
 
     // ---- cores → state ----------------------------------------------------------------------------
     private fun onCore(e: CoreEvent) {

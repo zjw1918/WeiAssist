@@ -513,6 +513,17 @@ class SessionManager(
         }
     }
 
+    /**
+     * The user [allowed] or declined [label] when the app asked before session [id]'s call of [tool] (by its [subagent],
+     * if any): kept with the step and the plan, and shown there.
+     */
+    suspend fun decided(id: String, tool: String, args: JSONObject, subagent: String, label: String, allowed: Boolean) =
+        withContext(kotlinx.coroutines.Dispatchers.Main) {
+            val m = JSONObject().put("type", "decision").put("tool", tool).put("args", args).put("label", label).put("allowed", allowed)
+            if (subagent.isNotEmpty()) m.put("subagent", subagent)
+            update(id) { SessionReducer.reduce(it, m, System.currentTimeMillis()) }
+        }
+
     /** Core [core] listed its slash commands (its `configured` event): kept, and saved when they changed. */
     private fun onCommands(core: String, a: JSONArray) {
         val list = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {

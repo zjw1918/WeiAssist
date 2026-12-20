@@ -83,6 +83,17 @@ enum class SessionStatus {
     val active get() = this == Queued || this == Running || this == Paused
 }
 
+/**
+ * The user's own answer when the app asked before a risky action: [label] is the button or action asked about (empty:
+ * a tap on something the app couldn't read). Only real answers: not a question withdrawn by Stop or run out of time.
+ */
+data class Decision(val label: String, val allowed: Boolean) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().put("label", label).put("allowed", allowed)
+    companion object {
+        fun fromJson(o: org.json.JSONObject?) = o?.let { Decision(it.optString("label"), it.optBoolean("allowed")) }
+    }
+}
+
 /** One entry in a conversation, as the user sees it. */
 sealed interface ChatItem {
     /** [delivery]: a message typed while the session works waits for Pi to take it (Pi's steering). */
@@ -99,6 +110,8 @@ sealed interface ChatItem {
         val changes: List<FileChange> = emptyList(),
         /** A command's output (bash), clipped by SessionReducer.stepOutput; empty for other tools. */
         val output: String = "",
+        /** What the user answered when the app asked before this step; null when it didn't ask. */
+        val decision: Decision? = null,
     ) : ChatItem
     data class Error(val text: String) : ChatItem
     /** A file the agent gave the user (send_file), kept in the app with the session; [caption] as the model wrote it. */

@@ -13,8 +13,8 @@ import org.json.JSONObject
  */
 class SessionCommands(
     private val sessions: SessionManager,
-    /** Ask the user on screen; false if they decline or can't be asked. */
-    private val confirm: suspend (title: String, detail: String) -> Boolean,
+    /** Ask the user on screen, for a call of the session caller; false if they decline or can't be asked. */
+    private val confirm: suspend (caller: String, args: JSONObject, title: String, detail: String) -> Boolean,
     private val confirmDeleteTitle: (String) -> String,
 ) {
     /** Run [action] for the supervisor session [caller]. */
@@ -34,7 +34,7 @@ class SessionCommands(
         }
         "stop" -> withSession(a) { s -> if (s.status.active) { sessions.stop(s.id); "stopped ${SessionText.ref(s)}" } else "${SessionText.ref(s)} was not working" }
         "delete" -> withSession(a) { s ->
-            if (confirm(confirmDeleteTitle(s.title.ifBlank { s.id }), s.preview.take(120))) { sessions.delete(s.id); "deleted ${SessionText.ref(s)}" }
+            if (confirm(caller, a, confirmDeleteTitle(s.title.ifBlank { s.id }), s.preview.take(120))) { sessions.delete(s.id); "deleted ${SessionText.ref(s)}" }
             else "The user did not confirm: ${SessionText.ref(s)} was not deleted."
         }
         "rename" -> withSession(a) { s -> sessions.rename(s.id, a.getString("title")); "renamed ${s.id}" }
