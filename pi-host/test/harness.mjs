@@ -82,13 +82,15 @@ export async function startHost({ credentials = null, customProviders = [], host
 	async function runTool(m) {
 		toolCalls.push(m);
 		const a = m.args ?? {};
+		// Past the router, the app knows its tools by their bare names.
+		const tool = m.name.replace(/^native_/, "");
 		const fake = (name) => hostCalls[name] ?? (() => never);
 		switch (setOf[m.name]) {
 			case "phone": {
-				if (m.name === "note") return { text: "noted" };
-				const out = await fake("phone")({ session: m.session, id: m.id, action: m.name, args: a });
-				if (m.name === "screenshot" && out.startsWith("/9j/")) {
-					return { text: "Screenshot (720 px wide; for tap_at, scale x and y by screen width / 720).", image: { data: out, mimeType: "image/jpeg" } };
+				if (tool === "note") return { text: "noted" };
+				const out = await fake("phone")({ session: m.session, id: m.id, action: tool, args: a });
+				if (tool === "screenshot" && out.startsWith("/9j/")) {
+					return { text: "Screenshot (720 px wide; for native_tap_at, scale x and y by screen width / 720).", image: { data: out, mimeType: "image/jpeg" } };
 				}
 				return { text: out };
 			}
@@ -105,7 +107,7 @@ export async function startHost({ credentials = null, customProviders = [], host
 				return { text: r.text, isError: r.ok !== true };
 			}
 			case "supervisor":
-				return { text: await fake("supervisor")({ session: m.session, id: m.id, action: SUPERVISOR_ACTIONS[m.name], args: a }) };
+				return { text: await fake("supervisor")({ session: m.session, id: m.id, action: SUPERVISOR_ACTIONS[tool], args: a }) };
 			default:
 				return { text: `This session has no tool ${m.name}.`, isError: true };
 		}

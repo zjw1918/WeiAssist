@@ -52,7 +52,7 @@ class SessionCommands(
     private suspend fun withSession(a: JSONObject, f: suspend (SessionSummary) -> String): String =
         resolve(a.getString("id"))?.let { f(it) } ?: notFound(a.getString("id"))
 
-    private fun notFound(ref: String) = "No session \"$ref\". Use list_sessions to see them."
+    private fun notFound(ref: String) = "No session \"$ref\". Use native_list_sessions to see them."
 
     private suspend fun create(task: String, phone: Boolean, title: String): String {
         if (task.isBlank()) return "The task is empty."
@@ -64,7 +64,7 @@ class SessionCommands(
 
     private suspend fun send(ref: String, text: String): String {
         val s = resolve(ref) ?: return notFound(ref)
-        if (s.status.active) return "${SessionText.ref(s)} is still working (${s.status}). wait_for it first, or stop it."
+        if (s.status.active) return "${SessionText.ref(s)} is still working (${s.status}). native_wait_for it first, or stop it."
         return if (sessions.send(s.id, text)) "sent to ${SessionText.ref(s)}; it is working on it" else "could not send to ${SessionText.ref(s)}"
     }
 

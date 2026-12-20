@@ -18,10 +18,11 @@ object ToolCatalog {
     fun named(name: String): Entry? = entries.firstOrNull { it.spec.name == name }
 
     /**
-     * The tools of a session: the supervisor's own (it doesn't operate the phone or run commands); web_fetch for
+     * The tools of a session: the supervisor's own (it doesn't operate the phone or run commands); native_web_fetch for
      * every other session; the file tools
-     * unless the user turned them off; phone tools for a phone session; bash and send_file with Termux (send_file: to the
-     * messaging app's chat, or the app's). A core that has a tool of the same name keeps its own (dsh's web_fetch).
+     * unless the user turned them off; phone tools for a phone session; bash and native_send_file with Termux (the file goes to the
+     * messaging app's chat, or the app's). A core with a tool of the same bare name keeps its own
+     * (dsh's web_fetch, not native_web_fetch).
      */
     fun forSession(s: SessionSummary): List<ToolSpec> {
         val sets = when {

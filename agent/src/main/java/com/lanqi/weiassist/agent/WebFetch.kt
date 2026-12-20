@@ -22,7 +22,7 @@ import java.net.SocketAddress
 import javax.net.SocketFactory
 
 /**
- * The web_fetch tool: a page from the public web as text for the model, with no Termux. HTML becomes readable text
+ * The native_web_fetch tool: a page from the public web as text for the model, with no Termux. HTML becomes readable text
  * (headings, lists, links, code and tables kept, scripts and page furniture dropped); plain text and JSON come as
  * they are; other types are only described.
  *
@@ -34,7 +34,7 @@ import javax.net.SocketFactory
 object WebFetch {
     /** The setting's key in the app's "settings" preferences. */
     const val SETTING = "webFetchLocal"
-    /** The user's setting: web_fetch may read this phone's and the local network's addresses. */
+    /** The user's setting: native_web_fetch may read this phone's and the local network's addresses. */
     @Volatile var allowLocal: () -> Boolean = { false }
 
     const val DEFAULT_CHARS = 20_000
@@ -106,7 +106,7 @@ object WebFetch {
         return buildString {
             if (start > 0) append("(characters $start–$end of ${text.length})\n")
             append(text, start, end)
-            if (end < text.length) append("\n\n(cut: ${text.length - end} more characters; call web_fetch again with start=$end to read on)")
+            if (end < text.length) append("\n\n(cut: ${text.length - end} more characters; call native_web_fetch again with start=$end to read on)")
             else if (truncatedBytes) append("\n\n(the page is longer than ${MAX_BYTES / 1024 / 1024} MB; only its start was read)")
         }
     }
@@ -197,7 +197,7 @@ object WebFetch {
     }
 
     private fun blocked(host: String) = Blocked(
-        "Refused: $host is on this phone or its local network, and web_fetch only reads the public internet. " +
+        "Refused: $host is on this phone or its local network, and native_web_fetch only reads the public internet. " +
             "If the user wants this, they can turn on Settings → \"Read local addresses\" (then only addresses the URL itself names, not redirects to them).",
     )
 

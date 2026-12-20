@@ -97,7 +97,7 @@ pub fn main() void {}</code></pre>
     @Test fun `long text comes in parts that say how to read on`() {
         val text = "a".repeat(2_500)
         val first = WebFetch.window(text, 0, 1_000)
-        assertTrue(first.startsWith("a".repeat(1_000) + "\n\n(cut: 1500 more characters; call web_fetch again with start=1000"))
+        assertTrue(first.startsWith("a".repeat(1_000) + "\n\n(cut: 1500 more characters; call native_web_fetch again with start=1000"))
         val last = WebFetch.window(text, 2_000, 1_000)
         assertTrue(last, last.startsWith("(characters 2000–2500 of 2500)\n"))
         assertFalse(last, "cut:" in last)

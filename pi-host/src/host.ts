@@ -375,7 +375,7 @@ async function startLogin(provider: string, type: "oauth" | "api_key") {
 /**
  * tools: "phone" (operate the phone), "supervisor" (manage the other sessions), or none (chat). `phone: true` = "phone".
  * bash: false = no Linux commands either (a chat that can only talk, e.g. from a messaging app the user restricted).
- * channel: the messaging app the user talks from ("telegram"): the prompt says so, and with bash it may send_file.
+ * channel: the messaging app the user talks from ("telegram"): the prompt says so, and with bash it may native_send_file.
  */
 type Config = {
 	session: string; provider: string; modelId: string; thinkingLevel?: string; baseUrl?: string; systemPrompt?: string;
@@ -516,7 +516,7 @@ async function configure(cfg: Config) {
 			systemPrompt: (cfg.systemPrompt ?? `You are a helpful assistant on the user's Android phone, working in the ${agentName} app. Reply in the user's language.\n${agentName} is the app, not you: asked who or which model you are, answer as the AI model you really are.`) + `\n\n${MID_TASK_NOTE}`,
 			model,
 			thinkingLevel: thinkingLevel as any,
-			// Exactly the tools the app chose for this session (phone, bash, send_file or the supervisor's).
+			// Exactly the tools the app chose for this session (phone, bash, native_send_file or the supervisor's).
 			tools: catalogTools(cfg.session, cfg.toolSpecs ?? [], (r) => deliverLate(cfg.session, r)),
 		},
 		// Forwarded to providers for routing and prompt caching (OpenCode requires it as x-opencode-session).

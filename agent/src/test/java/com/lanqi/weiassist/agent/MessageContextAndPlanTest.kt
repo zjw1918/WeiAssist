@@ -105,13 +105,21 @@ class MessageContextAndPlanTest {
         assertTrue(GatewayLink.unreachable("Connection error.: Network error: Failed to connect to /10.0.0.144:3425"))
     }
 
+    @Test fun `a native_ tool's step has the bare name, as in chats saved before the prefix, and its end finds it`() {
+        val idle = SessionState(SessionSummary("s1", "", phone = false, status = SessionStatus.Running, createdAt = 0, updatedAt = 0))
+        val started = SessionReducer.reduce(idle, JSONObject().put("type", "tool_start").put("tool", "native_web_fetch")
+            .put("args", JSONObject().put("url", "https://example.org")), now = 1)
+        val done = SessionReducer.reduce(started, JSONObject().put("type", "tool_end").put("tool", "native_web_fetch").put("output", "ok"), now = 2)
+        assertEquals(listOf(ChatItem.Step("web_fetch", "https://example.org", true, "ok")), done.items)
+    }
+
     @Test fun `every session but the supervisor's is told to ask with choices when it must wait for the user`() {
         val chat = SessionSummary("s1", "", phone = false, status = SessionStatus.Idle, createdAt = 0, updatedAt = 0)
         val tools = ToolCatalog.forSession(chat).map { it.name }
         val p = com.lanqi.weiassist.core.composePrompt(Prompts.forSession(chat, "Ada"), tools)
-        assertTrue(p, "ask with ask_user_question instead of ending your turn" in p)
+        assertTrue(p, "ask with native_ask_user_question instead of ending your turn" in p)
         // A core with its own ask_user_question (dsh) keeps the app's guide only if it keeps the app's tool.
-        assertFalse(com.lanqi.weiassist.core.composePrompt(Prompts.forSession(chat, "Ada"), tools - "ask_user_question").contains("ask_user_question"))
+        assertFalse(com.lanqi.weiassist.core.composePrompt(Prompts.forSession(chat, "Ada"), tools - "native_ask_user_question").contains("native_ask_user_question"))
     }
 
     @Test fun `Pi's questions take dsh's shape, and the answers come back as text`() {

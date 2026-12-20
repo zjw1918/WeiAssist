@@ -17,46 +17,46 @@ const overflowsFired = new Map();
  * one per model request (counted by the tool results already in the conversation).
  */
 export const SCRIPTS = {
-	tap: [{ tool: "tap", args: { id: 51 } }, { text: "tapped it" }],
-	send: [{ tool: "read_screen", args: {} }, { tool: "tap", args: { id: 2 } }, { text: "sent" }],
-	buy_at: [{ tool: "tap_at", args: { x: 900, y: 2200 } }, { text: "ordered" }],
-	shot: [{ tool: "screenshot", args: {} }, { text: "looked" }],
+	tap: [{ tool: "native_tap", args: { id: 51 } }, { text: "tapped it" }],
+	send: [{ tool: "native_read_screen", args: {} }, { tool: "native_tap", args: { id: 2 } }, { text: "sent" }],
+	buy_at: [{ tool: "native_tap_at", args: { x: 900, y: 2200 } }, { text: "ordered" }],
+	shot: [{ tool: "native_screenshot", args: {} }, { text: "looked" }],
 	// The file tools in the session's folder, then the phone's storage (refused unless the user allows it).
 	files: [
-		{ tool: "write", args: { path: "notes/plan.md", content: "# Plan\nTODO: buy milk\nTODO: call Ann\n" } },
-		{ tool: "edit", args: { path: "notes/plan.md", old_string: "buy milk", new_string: "buy oat milk" } },
-		{ tool: "read", args: { path: "notes/plan.md" } },
-		{ tool: "ls", args: { path: "notes" } },
-		{ tool: "glob", args: { pattern: "*.md" } },
-		{ tool: "grep", args: { pattern: "TODO" } },
-		{ tool: "ls", args: { path: "/sdcard/Download" } },
+		{ tool: "native_write", args: { path: "notes/plan.md", content: "# Plan\nTODO: buy milk\nTODO: call Ann\n" } },
+		{ tool: "native_edit", args: { path: "notes/plan.md", old_string: "buy milk", new_string: "buy oat milk" } },
+		{ tool: "native_read", args: { path: "notes/plan.md" } },
+		{ tool: "native_ls", args: { path: "notes" } },
+		{ tool: "native_glob", args: { pattern: "*.md" } },
+		{ tool: "native_grep", args: { pattern: "TODO" } },
+		{ tool: "native_ls", args: { path: "/sdcard/Download" } },
 		{ text: "worked with files" },
 	],
 	// The file tools in a session with Termux: the same folder bash works in, both ways.
 	files_termux: [
-		{ tool: "write", args: { path: "proj/main.go", content: "package main\n\n// TODO: greet\nfunc main() {}\n" } },
+		{ tool: "native_write", args: { path: "proj/main.go", content: "package main\n\n// TODO: greet\nfunc main() {}\n" } },
 		{ tool: "bash", args: { command: "pwd; cat proj/main.go; mkdir -p proj/out && printf 'made by bash\\nTODO: ship\\n' > proj/out/notes.txt" } },
-		{ tool: "read", args: { path: "proj/out/notes.txt" } },
-		{ tool: "edit", args: { path: "proj/main.go", old_string: "func main() {}", new_string: "func main() { println(\"hi\") }" } },
+		{ tool: "native_read", args: { path: "proj/out/notes.txt" } },
+		{ tool: "native_edit", args: { path: "proj/main.go", old_string: "func main() {}", new_string: "func main() { println(\"hi\") }" } },
 		{ tool: "bash", args: { command: "cat proj/main.go" } },
-		{ tool: "ls", args: { path: "proj" } },
-		{ tool: "glob", args: { pattern: "*.go" } },
-		{ tool: "grep", args: { pattern: "TODO", path: "proj" } },
-		{ tool: "read", args: { path: "~/.termux/termux.properties", offset: 1, limit: 2 } },
-		{ tool: "read", args: { path: "proj/missing.txt" } },
+		{ tool: "native_ls", args: { path: "proj" } },
+		{ tool: "native_glob", args: { pattern: "*.go" } },
+		{ tool: "native_grep", args: { pattern: "TODO", path: "proj" } },
+		{ tool: "native_read", args: { path: "~/.termux/termux.properties", offset: 1, limit: 2 } },
+		{ tool: "native_read", args: { path: "proj/missing.txt" } },
 		{ text: "worked with files in Termux" },
 	],
 	// Pi's plan (todo_write) and a question for the user (ask_user_question), then the plan moves on.
 	plan_ask: [
-		{ tool: "todo_write", args: { todos: [
+		{ tool: "native_todo_write", args: { todos: [
 			{ content: "Find a free evening", status: "in_progress", activeForm: "Finding a free evening" },
 			{ content: "Ask which restaurant", status: "pending" },
 			{ content: "Book the table", status: "pending" },
 		] } },
-		{ tool: "ask_user_question", args: { questions: [{ question: "Which restaurant?", header: "Place", options: [
+		{ tool: "native_ask_user_question", args: { questions: [{ question: "Which restaurant?", header: "Place", options: [
 			{ label: "Green Tea (Recommended)", description: "Close to home" }, { label: "Wagas", description: "Quiet" },
 		] }] } },
-		{ tool: "todo_write", args: { todos: [
+		{ tool: "native_todo_write", args: { todos: [
 			{ content: "Find a free evening", status: "completed" },
 			{ content: "Ask which restaurant", status: "completed" },
 			{ content: "Book the table", status: "in_progress", activeForm: "Booking the table" },
@@ -64,27 +64,27 @@ export const SCRIPTS = {
 		{ text: "planned and asked" },
 	],
 	// web_fetch: a real page, then an address on the phone itself (refused).
-	fetch: [{ tool: "web_fetch", args: { url: "https://example.com" } }, { tool: "web_fetch", args: { url: "http://127.0.0.1:8787/v1/models" } }, { text: "fetched a page" }],
+	fetch: [{ tool: "native_web_fetch", args: { url: "https://example.com" } }, { tool: "native_web_fetch", args: { url: "http://127.0.0.1:8787/v1/models" } }, { text: "fetched a page" }],
 	// A conversation from Telegram sends a file it made in Termux.
-	send_file: [{ tool: "send_file", args: { path: "chart.png", caption: "The chart" } }, { text: "sent you the chart" }],
-	screens: [1, 2, 3, 4].map(() => ({ tool: "read_screen", args: {} })).concat([{ text: "read four screens" }]),
+	send_file: [{ tool: "native_send_file", args: { path: "chart.png", caption: "The chart" } }, { text: "sent you the chart" }],
+	screens: [1, 2, 3, 4].map(() => ({ tool: "native_read_screen", args: {} })).concat([{ text: "read four screens" }]),
 	// A whole little task on the phone (used on a device: a session's own virtual display).
 	settings: [
-		{ tool: "open_app", args: { app: "com.android.settings" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "swipe", args: { direction: "up" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "screenshot", args: {} },
-		{ tool: "press_key", args: { key: "back" } },
+		{ tool: "native_open_app", args: { app: "com.android.settings" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_swipe", args: { direction: "up" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_screenshot", args: {} },
+		{ tool: "native_press_key", args: { key: "back" } },
 		{ text: "worked in Settings" },
 	],
 	// Slow browsing, to watch live previews on a device.
-	browse_settings: [{ tool: "open_app", args: { app: "com.android.settings" } }].concat(
-		[1, 2, 3, 4, 5, 6].flatMap(() => [{ tool: "swipe", args: { direction: "up" } }, { tool: "wait", args: { ms: 2500 } }]),
+	browse_settings: [{ tool: "native_open_app", args: { app: "com.android.settings" } }].concat(
+		[1, 2, 3, 4, 5, 6].flatMap(() => [{ tool: "native_swipe", args: { direction: "up" } }, { tool: "native_wait", args: { ms: 2500 } }]),
 		[{ text: "browsed Settings" }],
 	),
-	browse_gmail: [{ tool: "open_app", args: { app: "com.google.android.gm" } }].concat(
-		[1, 2, 3, 4, 5, 6].flatMap((i) => [{ tool: "swipe", args: { direction: i % 3 ? "up" : "down" } }, { tool: "wait", args: { ms: 2500 } }]),
+	browse_gmail: [{ tool: "native_open_app", args: { app: "com.google.android.gm" } }].concat(
+		[1, 2, 3, 4, 5, 6].flatMap((i) => [{ tool: "native_swipe", args: { direction: i % 3 ? "up" : "down" } }, { tool: "native_wait", args: { ms: 2500 } }]),
 		[{ text: "browsed Gmail" }],
 	),
 	// The bash tool (Termux): one command, then an answer.
@@ -100,54 +100,54 @@ export const SCRIPTS = {
 	],
 	// The supervisor: start a chat session, wait for it, pass something on, read it back.
 	supervise: [
-		{ tool: "list_sessions", args: {} },
-		{ tool: "create_session", args: { task: "Say hello in one word.", phone: false, title: "Hello helper" } },
-		{ tool: "wait_for", args: { ids: ["Hello helper"], timeout_seconds: 60 } },
-		{ tool: "message_session", args: { id: "Hello helper", text: "Now say goodbye in one word." } },
-		{ tool: "wait_for", args: { ids: ["Hello helper"], timeout_seconds: 60 } },
-		{ tool: "get_session", args: { id: "Hello helper" } },
+		{ tool: "native_list_sessions", args: {} },
+		{ tool: "native_create_session", args: { task: "Say hello in one word.", phone: false, title: "Hello helper" } },
+		{ tool: "native_wait_for", args: { ids: ["Hello helper"], timeout_seconds: 60 } },
+		{ tool: "native_message_session", args: { id: "Hello helper", text: "Now say goodbye in one word." } },
+		{ tool: "native_wait_for", args: { ids: ["Hello helper"], timeout_seconds: 60 } },
+		{ tool: "native_get_session", args: { id: "Hello helper" } },
 		{ text: "The helper said hello and goodbye." },
 	],
 	// Two phone sessions at once, coordinated by the supervisor.
 	supervise_phone: [
-		{ tool: "create_session", args: { task: "do it [[script:settings]]", phone: true, title: "Settings worker" } },
-		{ tool: "create_session", args: { task: "do it [[script:browse_gmail]]", phone: true, title: "Gmail worker" } },
-		{ tool: "list_sessions", args: {} },
-		{ tool: "pause_session", args: { id: "Gmail worker" } },
-		{ tool: "wait_for", args: { ids: ["Settings worker"], timeout_seconds: 120 } },
-		{ tool: "resume_session", args: { id: "Gmail worker" } },
-		{ tool: "wait_for", args: { ids: ["Gmail worker"], timeout_seconds: 120 } },
-		{ tool: "delete_session", args: { id: "Settings worker" } },
+		{ tool: "native_create_session", args: { task: "do it [[script:settings]]", phone: true, title: "Settings worker" } },
+		{ tool: "native_create_session", args: { task: "do it [[script:browse_gmail]]", phone: true, title: "Gmail worker" } },
+		{ tool: "native_list_sessions", args: {} },
+		{ tool: "native_pause_session", args: { id: "Gmail worker" } },
+		{ tool: "native_wait_for", args: { ids: ["Settings worker"], timeout_seconds: 120 } },
+		{ tool: "native_resume_session", args: { id: "Gmail worker" } },
+		{ tool: "native_wait_for", args: { ids: ["Gmail worker"], timeout_seconds: 120 } },
+		{ tool: "native_delete_session", args: { id: "Settings worker" } },
 		{ text: "Both workers finished." },
 	],
-	creates: Array.from({ length: 9 }, (_, i) => ({ tool: "create_session", args: { task: `t${i}`, phone: false } })).concat([{ text: "tried nine" }]),
+	creates: Array.from({ length: 9 }, (_, i) => ({ tool: "native_create_session", args: { task: `t${i}`, phone: false } })).concat([{ text: "tried nine" }]),
 	// Open a web address in Chrome: tap the address bar, type, press Enter (on a device).
 	// "$find:<regex>" is the id of the first element in the latest read_screen whose line matches.
 	chrome_url: [
-		{ tool: "open_app", args: { app: "com.android.chrome" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "tap", args: { id: "$find:id=(search_box_text|url_bar)" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "type_text", args: { id: "$find:editable", text: "example.com", submit: true } },
-		{ tool: "wait", args: { ms: 3000 } },
-		{ tool: "read_screen", args: {} },
+		{ tool: "native_open_app", args: { app: "com.android.chrome" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_tap", args: { id: "$find:id=(search_box_text|url_bar)" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_type_text", args: { id: "$find:editable", text: "example.com", submit: true } },
+		{ tool: "native_wait", args: { ms: 3000 } },
+		{ tool: "native_read_screen", args: {} },
 		{ text: "opened example.com" },
 	],
 	actions: [
-		{ tool: "tap", args: { id: 1 } },
-		{ tool: "press_key", args: { key: "back" } },
-		{ tool: "swipe", args: { direction: "up" } },
+		{ tool: "native_tap", args: { id: 1 } },
+		{ tool: "native_press_key", args: { key: "back" } },
+		{ tool: "native_swipe", args: { direction: "up" } },
 		{ text: "done" },
 	],
 	notes: [
-		{ tool: "read_screen", args: {} },
-		{ tool: "note", args: { text: "email 1: from Ann, ship by Friday" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "read_screen", args: {} },
-		{ tool: "read_screen", args: {} },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_note", args: { text: "email 1: from Ann, ship by Friday" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_read_screen", args: {} },
 		{ text: "summarised from notes" },
 	],
-	submit: [{ tool: "type_text", args: { id: 3, text: "example.com", submit: true } }, { tool: "press_key", args: { key: "enter" } }, { text: "submitted" }],
+	submit: [{ tool: "native_type_text", args: { id: 3, text: "example.com", submit: true } }, { tool: "native_press_key", args: { key: "enter" } }, { text: "submitted" }],
 	// DeepSeek Harness's own tools (an AI core's native capabilities): its bash, and a subagent that keeps a todo list.
 	dsh_bash: [{ tool: "bash", args: { description: "Print a greeting", command: "echo hi from dsh" } }, { text: "ran it" }],
 	dsh_where: [{ tool: "bash", args: { description: "Show the working folder", command: "pwd; echo made by dsh > from-dsh.txt; ls" } }, { text: "looked around" }],
@@ -170,11 +170,11 @@ export const SCRIPTS = {
 	// (chunks of 12 characters, one per event).
 	perf: [{ think: perfThinking(), text: perfAnswer(), chunk: 12 }],
 	douban: [
-		{ tool: "open_app", args: { app: "com.douban.frodo" } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "wait", args: { ms: 3000 } },
-		{ tool: "read_screen", args: {} },
-		{ tool: "screenshot", args: {} },
+		{ tool: "native_open_app", args: { app: "com.douban.frodo" } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_wait", args: { ms: 3000 } },
+		{ tool: "native_read_screen", args: {} },
+		{ tool: "native_screenshot", args: {} },
 		{ text: "looked at Douban" },
 	],
 };

@@ -1,5 +1,6 @@
 package com.lanqi.weiassist.agent
 
+import com.lanqi.weiassist.core.ToolNames
 import com.lanqi.weiassist.core.ToolResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
@@ -42,12 +43,14 @@ class ToolRouter(
         val s = summary(session) ?: return ToolResult("This session no longer exists.", isError = true)
         val entry = ToolCatalog.named(name)
         if (entry == null || ToolCatalog.forSession(s).none { it.name == name }) return ToolResult("This session has no tool $name.", isError = true)
+        // The parts of the app know their tools by their bare names.
+        val tool = ToolNames.bare(name)
         return when (entry.set) {
-            ToolCatalog.PHONE -> when (name) {
+            ToolCatalog.PHONE -> when (tool) {
                 // A scratchpad for the model: nothing happens on the phone.
                 "note" -> ToolResult("noted")
-                "screenshot" -> screenshot(phone(session, name, args))
-                else -> ToolResult(phone(session, name, args))
+                "screenshot" -> screenshot(phone(session, tool, args))
+                else -> ToolResult(phone(session, tool, args))
             }
             ToolCatalog.BASH ->
                 if (!gate(session)) ToolResult("stopped by the user")
@@ -72,12 +75,12 @@ class ToolRouter(
             }
             // The plan itself is the call's arguments: the app shows it from there (SessionReducer, Plan).
             ToolCatalog.PLAN -> Plan.parse(args)?.let { ToolResult(Plan.answer(it)) } ?: ToolResult("Give todos: a list of {content, status}.", isError = true)
-            ToolCatalog.FILES -> if (!gate(session)) ToolResult("stopped by the user") else files(session, name, args)
+            ToolCatalog.FILES -> if (!gate(session)) ToolResult("stopped by the user") else files(session, tool, args)
             ToolCatalog.SEND_FILE -> {
                 val (ok, text) = if (!gate(session)) false to "Stopped by the user." else sendFile(session, args.getString("path"), args.optString("caption"))
                 ToolResult(text, isError = !ok)
             }
-            ToolCatalog.SUPERVISOR -> supervisorCall(name, args).let { (action, a) -> ToolResult(supervisor(session, action, a)) }
+            ToolCatalog.SUPERVISOR -> supervisorCall(tool, args).let { (action, a) -> ToolResult(supervisor(session, action, a)) }
             else -> ToolResult("No way to run $name.", isError = true)
         }
     }
@@ -109,7 +112,7 @@ class ToolRouter(
             return ToolResult(shot.caption(), image = shot.jpegBase64)
         }
 
-        /** A supervisor tool as SessionCommands' action and arguments. */
+        /** A supervisor tool (its bare name) as SessionCommands' action and arguments. */
         fun supervisorCall(name: String, a: JSONObject): Pair<String, JSONObject> = when (name) {
             "list_sessions" -> "list" to JSONObject()
             "get_session" -> "get" to JSONObject().put("id", a.optString("id"))

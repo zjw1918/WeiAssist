@@ -146,12 +146,12 @@ test("phone tools: the app's specs reach the model, calls go through before_tool
 	// The app's tools on top of dsh's own (it keeps its native capabilities).
 	for (const t of specs("phone")) assert.ok(tools.includes(t.name), t.name);
 	for (const native of ["read", "subagent", "todo_write", "web_fetch"]) assert.ok(tools.includes(native), native);
-	assert.deepEqual(order.map(([k, n]) => [k, n]), [["before_tool", "tap"], ["tool", "tap"]]);
+	assert.deepEqual(order.map(([k, n]) => [k, n]), [["before_tool", "native_tap"], ["tool", "native_tap"]]);
 	assert.equal(order[0][2], order[1][2], "the same call id in both, so the app can match them");
 	const call = app.toolCalls.at(-1);
 	assert.deepEqual([call.session, call.args], [id("p1"), { id: 51 }]);
 	const start = app.messages.find((m) => m.type === "tool_start" && m.session === id("p1"));
-	assert.deepEqual([start.tool, start.args], ["tap", { id: 51 }]);
+	assert.deepEqual([start.tool, start.args], ["native_tap", { id: 51 }]);
 	const end = app.messages.find((m) => m.type === "tool_end" && m.session === id("p1"));
 	assert.equal(end.isError, false);
 	assert.match(end.output, /tapped \[51\]/);
@@ -175,7 +175,7 @@ test("a screenshot reaches the model as an image", { skip }, async () => {
 
 test("a call before_tool blocks never runs, and a terminating block ends the run", { skip }, async () => {
 	app.handlers = {
-		before_tool: (m) => (m.tool === "tap" ? { block: true, terminate: true, reason: "The user declined this action. Stop and tell the user." } : null),
+		before_tool: (m) => (m.tool === "native_tap" ? { block: true, terminate: true, reason: "The user declined this action. Stop and tell the user." } : null),
 		tool: () => ({ text: "should not run" }),
 	};
 	const toolCallsBefore = app.toolCalls.length;
@@ -194,8 +194,8 @@ test("dsh's own tool of the same name stays, and its calls go through the app's 
 	const checked = [];
 	const ran = [];
 	app.handlers = { before_tool: (m) => { checked.push(m.tool); return null; }, tool: (m) => { ran.push(m.name); return { text: "app" }; } };
-	const conf = await configure(id("n1"), { toolSpecs: specs("bash") });
-	assert.deepEqual(conf.skipped, ["bash"], "the app's bash is left out: dsh has its own");
+	const conf = await configure(id("n1"), { toolSpecs: [...specs("bash"), ...specs("web")] });
+	assert.deepEqual(conf.skipped, ["bash", "native_web_fetch"], "the app's bash and web_fetch are left out, prefix or not: dsh has its own");
 	app.send({ type: "prompt", session: id("n1"), text: "greet [[script:dsh_bash]]" });
 	await app.waitFor("idle", (m) => m.session === id("n1"));
 	assert.deepEqual(checked, ["bash"]);

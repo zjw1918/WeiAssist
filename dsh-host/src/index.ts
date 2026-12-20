@@ -297,7 +297,7 @@ export class Bridge {
 		const specs = c.toolSpecs ?? [];
 		const kind = c.tools ?? "chat";
 		// The app's tools dsh keeps: those it has no tool of its own for (its own bash stays, see setup).
-		const kept = new Set(specs.filter((t) => this.ctx.tools.get(t.name) === undefined).map((t) => t.name));
+		const kept = new Set(specs.filter((t) => !this.hasOwn(t.name)).map((t) => t.name));
 		const prompt = c.systemPrompt
 			?? (c.promptSections?.length
 				? c.promptSections.filter((p) => !p.forTool || kept.has(p.forTool)).map((p) => p.text).join("").trim()
@@ -347,6 +347,11 @@ export class Bridge {
 		});
 	}
 
+	/** Whether dsh has a tool of its own for what the app's tool [name] does: the same name, without the app's native_ prefix. */
+	private hasOwn(name: string) {
+		return this.ctx.tools.get(name.replace(/^native_/, "")) !== undefined;
+	}
+
 	/** A new Agent's own registrations: model selection, its tools, its system prompt, its tool gate. */
 	private setup(agentCtx: any, session: string, specs: ToolSpec[], prompt: string) {
 		installModelSelection(agentCtx);
@@ -355,7 +360,7 @@ export class Bridge {
 		this.lastSkipped = [];
 		for (const spec of specs) {
 			// dsh's own tool of that name stays (it keeps its native capabilities): the app's is left out.
-			if (this.ctx.tools.get(spec.name) !== undefined) {
+			if (this.hasOwn(spec.name)) {
 				this.lastSkipped.push(spec.name);
 				continue;
 			}

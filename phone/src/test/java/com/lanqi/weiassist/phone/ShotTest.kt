@@ -19,7 +19,7 @@ class ShotTest {
 
     @Test fun `the caption gives the factor for tap_at, and pack and parse round-trip`() {
         val s = Shot("/9j/x", 2400, 1080, 1600, 720)
-        assertEquals("Screenshot scaled to 1600x720 px; the screen is 2400x1080. For tap_at and drag, multiply x and y by 1.5.", s.caption())
+        assertEquals("Screenshot scaled to 1600x720 px; the screen is 2400x1080. For native_tap_at and native_drag, multiply x and y by 1.5.", s.caption())
         assertTrue(Shot("/9j/x", 2000, 1200, 1200, 720).caption().endsWith("multiply x and y by 1.667.")) // tablet
         assertEquals(s, Shot.parse(s.pack()))
         assertNull(Shot.parse("error: no picture"))

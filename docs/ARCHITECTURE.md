@@ -81,11 +81,14 @@ turns a core's features off because another core lacks them. The contract is in 
   once by `AgentController` and shared by every core.
 - **The tool catalog** (`agent/src/main/resources/…/tools.json`, `ToolCatalog`): every tool's name, label,
   description and JSON Schema, exactly as the model sees them. The app chooses a session's tools
-  (`ToolCatalog.forSession`: phone tools, bash with Termux, `send_file` in a messaging app, or the supervisor's)
+  (`ToolCatalog.forSession`: phone tools, bash with Termux, `native_send_file` in a messaging app, or the supervisor's)
   and passes them in `SessionConfig.tools`. A core declares them as given and sends every call to `tool`.
   `ToolRouter` checks that the session has the tool, shapes the arguments for the part of the app that does the
   work, and shapes the result (a screenshot becomes an image). A new tool is an entry in the catalog plus a
   route in `ToolRouter`; no core changes.
+- **Tool names:** what the app itself does on Android is named `native_…` (`native_web_fetch`, `native_tap`), so the
+  model and the logs tell it from a core's own tools; `bash` has no prefix, as it runs in Termux. Inside the app
+  (safety checks, router, step labels, saved chats) a tool goes by its bare name (`ToolNames.bare`).
 - **The prompts** (`agent/src/main/resources/…/prompts/*.md`, `Prompts`) are the app's too: the chat, phone and
   supervisor personas, the Termux bash guide, the messaging app's. The app picks a session's sections and fills in
   the assistant's name (`SessionConfig.prompt`). A section can be for one of the app's tools (`forTool`, e.g. the
@@ -162,7 +165,7 @@ entry in the registry.
 - **A session keeps all of dsh** and gets the app's tools on top. Each app session is a dsh Agent with the same
   id, working in the app's folder for it (`~/sessions/<id>`), with dsh's own tools (files, bash and jobs,
   subagents, web fetch, todo, goals, workflows, skills) and the app's specs (`createMcpToolDefinition`, so a
-  screenshot is an image). Where both have a tool of one name, dsh's stays and the app's is left out
+  screenshot is an image). Where both have a tool of one name (not counting `native_`), dsh's stays and the app's is left out
   (`configured.skipped`, e.g. `bash`). Every call of the session's tree, dsh's own tools and its subagents'
   included, goes through dsh's `tools/pre-execute` → `before_tool`, so pause, Stop, the step limit and the user's
   OK cover them. A subagent's calls show as the session's steps (`↳ todo_write`), and Stop cancels its
@@ -287,7 +290,7 @@ run side by side. A session runs until its task ends or the user stops it; leavi
   accessibility service, on the display's top app window; touches, swipes, keys, app launches and
   screenshots through the helper (`InputManager.injectInputEvent` with a display id, `am start --display`).
   Text is set without focusing the field, so no keyboard appears on the user's screen. There is no home
-  screen on these displays: `open_app` switches apps.
+  screen on these displays: `native_open_app` switches apps.
 - **Lifecycle:** at most 3 at once. A display stays with its session for 3 minutes after a task ends or is
   stopped, and is taken back first when another session needs room. Deleting a session releases it at once;
   the helper releases all displays when the app's process dies.
@@ -298,7 +301,7 @@ run side by side. A session runs until its task ends or the user stops it; leavi
   running when the session opened it (e.g. a chat app kept alive for notifications) or still has a window on
   another display. Same before a display is released. A follow-up reopens the app (cold).
 - **One app, one task:** an app has one process, and a single-task app one window; launching it on a display
-  moves it there. So `open_app` refuses an app another *running* session has open, and a single-task app
+  moves it there. So `native_open_app` refuses an app another *running* session has open, and a single-task app
   the user has in front of them, and checks afterwards that the app landed on the session's display
   (`DisplayTasks` parses `dumpsys activity activities`).
 - **Pause:** Pi's `beforeToolCall` asks Kotlin's `before_tool` before every tool call; a paused session waits
@@ -327,12 +330,12 @@ and an unused display is blank). One Hide/Show switch for both, shown by default
 ## The supervisor (and voice)
 
 One session is the supervisor (pinned at the top of the list). It is a Pi Agent whose tools manage the other
-sessions instead of the phone (the catalog's supervisor tools): `list_sessions`, `get_session`,
-`create_session`, `message_session`, `wait_for`, `pause_session`, `resume_session`, `stop_session`,
-`delete_session`, `rename_session`. Each goes through `ToolRouter` → `SessionCommands`.
+sessions instead of the phone (the catalog's supervisor tools): `native_list_sessions`, `native_get_session`,
+`native_create_session`, `native_message_session`, `native_wait_for`, `native_pause_session`, `native_resume_session`, `native_stop_session`,
+`native_delete_session`, `native_rename_session`. Each goes through `ToolRouter` → `SessionCommands`.
 
-- **Coordination** is `wait_for` (until sessions finish, the time is up, or the supervisor is stopped) plus
-  `message_session` (hand one session's result to another). Sessions may be named by id or exact title.
+- **Coordination** is `native_wait_for` (until sessions finish, the time is up, or the supervisor is stopped) plus
+  `native_message_session` (hand one session's result to another). Sessions may be named by id or exact title.
 - **Safety:** only a supervisor session may use these commands; deleting asks the user on the overlay card
   (no accessibility service: no deleting); at most 8 new sessions per request; the supervisor has no phone
   tools. Sessions' results come from apps and web pages, so they reach the supervisor fenced as data
@@ -370,7 +373,7 @@ what they mean). Like OpenClaw's and Hermes Agent's gateways, but on the phone a
   then "⚙ N steps"), "typing…" meanwhile. Runs started in the app are not sent to Telegram.
 - **Files:** photos and documents sent to the bot (an album is one message) are fetched (Bot API: up to 20 MB) and
   attached when the model can read them (images, PDFs, text); in a conversation with Termux every file is also put
-  in its folder's `inbox/`, and the message says where. The model sends files back with `send_file` (in the
+  in its folder's `inbox/`, and the message says where. The model sends files back with `native_send_file` (in the
   catalog, offered to conversations with Termux): images up to 10 MB as photos, others as documents,
   up to 50 MB. `/screen` sends a picture of the screen the conversation is working on.
 - **Termux ↔ app:** Termux runs as another Linux user, so files cross through `LoopbackTransfer`: a one-shot HTTP
@@ -408,7 +411,7 @@ background apps within about 30 s. They ignore foreground services and the batte
 ## Safety model
 
 1. **Irreversible actions:** a tap on Send/Pay/Delete-like labels goes through `before_tool` (`PhoneTools.check`, the same for every core), which shows an overlay card. Declining blocks the tap and ends the run.
-2. **Our own screen:** the agent never operates WeiAssist itself. While the user looks at it, phone actions pause (`open_app` excepted).
+2. **Our own screen:** the agent never operates WeiAssist itself. While the user looks at it, phone actions pause (`native_open_app` excepted).
 3. **Password fields:** never sent to the model.
 4. **Kill switch:** Stop on a session (or Stop all in the notification) aborts Pi's run and releases paused actions.
 5. **Confirmation names the session:** the card says which conversation wants to tap.

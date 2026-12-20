@@ -306,7 +306,7 @@ class FileTools(
         private val STORAGE_PREFIXES = listOf("/sdcard", "/storage/emulated/0", "/storage/self/primary")
         private val IMAGES = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic")
 
-        /** The tools of the "files" set, so the catalog and the router agree. */
+        /** The tools of the "files" set (bare names), so the catalog and the router agree. */
         val NAMES = setOf("read", "write", "edit", "ls", "glob", "grep")
 
         /** Lines [offset]… (1-based) of [text], at most [limit] and [MAX_OUTPUT_CHARS], saying how to read on. */

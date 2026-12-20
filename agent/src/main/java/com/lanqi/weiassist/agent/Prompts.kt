@@ -29,22 +29,22 @@ object Prompts {
     fun forSession(s: SessionSummary, name: String): List<PromptSection> {
         fun section(id: String, joiner: String = "", forTool: String? = null) =
             PromptSection(id, joiner + text(id).replace("{name}", name).replace("{channel}", s.channel?.let(::channelName).orEmpty()), forTool)
-        if (s.supervisor) return listOf(section("supervisor"), section("ask", "\n\n", forTool = "ask_user_question"))
+        if (s.supervisor) return listOf(section("supervisor"), section("ask", "\n\n", forTool = "native_ask_user_question"))
         return buildList {
             add(section(if (s.phone) "phone" else "chat"))
-            add(section("web", "\n\n", forTool = "web_fetch"))
-            add(section("ask", "\n\n", forTool = "ask_user_question"))
-            add(section("files", "\n\n", forTool = "read"))
-            add(section(if (s.termux) "files-termux" else "files-app", "\n", forTool = "read"))
+            add(section("web", "\n\n", forTool = "native_web_fetch"))
+            add(section("ask", "\n\n", forTool = "native_ask_user_question"))
+            add(section("files", "\n\n", forTool = "native_read"))
+            add(section(if (s.termux) "files-termux" else "files-app", "\n", forTool = "native_read"))
             when (fileAccess()) {
-                FileTools.Level.StorageWrite -> add(section("files-storage", "\n", forTool = "read"))
-                FileTools.Level.StorageRead -> add(section("files-storage-ro", "\n", forTool = "read"))
+                FileTools.Level.StorageWrite -> add(section("files-storage", "\n", forTool = "native_read"))
+                FileTools.Level.StorageRead -> add(section("files-storage-ro", "\n", forTool = "native_read"))
                 else -> Unit
             }
             if (s.termux) add(section("bash", "\n\n", forTool = "bash"))
             if (s.channel != null) {
                 add(section("channel", "\n\n"))
-                if (s.termux) add(section("channel-files", "\n", forTool = "send_file"))
+                if (s.termux) add(section("channel-files", "\n", forTool = "native_send_file"))
             }
         }
     }

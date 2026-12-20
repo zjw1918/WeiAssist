@@ -54,7 +54,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
     }
 
     /**
-     * Before tool [tool] of a phone session: null to go on, or why it is blocked (the task then ends).
+     * Before tool [tool] (its bare name, without native_: another name would pass unchecked) of a phone session: null to go on, or why it is blocked (the task then ends).
      * [confirm] asks the user and returns whether they allowed it.
      */
     suspend fun check(session: String, tool: String, args: JSONObject, confirm: suspend (Confirmation) -> Boolean): String? {

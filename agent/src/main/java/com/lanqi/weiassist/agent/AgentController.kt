@@ -281,7 +281,7 @@ class AgentController(context: Context) {
         // Answers null to go on, or { block, terminate, reason }.
         tools.register("before_tool") { m ->
             val id = m.getString("session")
-            val tool = m.optString("tool")
+            val tool = com.lanqi.weiassist.core.ToolNames.bare(m.optString("tool"))
             val summary = sessions.summary(id)
             val call = m.optString("call")
             val verdict = when {

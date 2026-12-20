@@ -557,7 +557,7 @@ test("tool arguments reach Kotlin intact and never clobber the bridge request id
 	assert.deepEqual(calls.map((c) => c.action), ["tap"]);
 	assert.deepEqual(calls[0].args, { id: 51 }); // the element id travels inside args …
 	assert.match(calls[0].id, /^k\d+$/); // … so the bridge's own request id survives (the Gmail hang)
-	const end = host.messages.find((m) => m.type === "tool_end" && m.tool === "tap");
+	const end = host.messages.find((m) => m.type === "tool_end" && m.tool === "native_tap");
 	assert.equal(end.isError, false);
 	assert.equal(end.output, "tapped [51]\n\nScreen now:\napp: x");
 });
@@ -575,7 +575,7 @@ test("the model gets the app's catalog exactly: each session's tools, with their
 		assert.deepEqual(got.parameters, t.parameters, t.name);
 	}
 	// The raw call: the session, the core's call id, the tool's name and the model's arguments.
-	const tap = host.toolCalls.find((c) => c.name === "tap");
+	const tap = host.toolCalls.find((c) => c.name === "native_tap");
 	assert.deepEqual([tap.session, tap.args], ["s1", { id: 51 }]);
 	assert.match(tap.call, /./);
 });
@@ -592,7 +592,7 @@ test("Kotlin's before_tool sees every tool call with its arguments, and allowing
 		},
 	});
 	await phoneRun(host, "send");
-	assert.deepEqual(checks, [["s1", "read_screen", {}], ["s1", "tap", { id: 2 }]]);
+	assert.deepEqual(checks, [["s1", "native_read_screen", {}], ["s1", "native_tap", { id: 2 }]]);
 	assert.deepEqual(taps, [2], "allowed: the tap happened");
 	// The same id in before_tool and tool: the app runs only a call it allowed.
 	assert.deepEqual(host.toolCalls.map((c) => c.call), calls);
@@ -604,14 +604,14 @@ test("a call before_tool blocks never reaches the phone, and ends the task", asy
 	const host = await startHost({
 		credentials: apiKeyCredentials,
 		hostCalls: {
-			before_tool: (m) => (m.tool === "tap" ? { block: true, terminate: true, reason: "The user declined this action. Stop and tell the user." } : null),
+			before_tool: (m) => (m.tool === "native_tap" ? { block: true, terminate: true, reason: "The user declined this action. Stop and tell the user." } : null),
 			phone: (m) => (m.action === "read_screen" ? "app: x" : (taps.push(m.args.id), "tapped")),
 		},
 	});
 	const before = mock.requests.length;
 	await phoneRun(host, "send");
 	assert.deepEqual(taps, [], "declined: Kotlin was never asked to tap");
-	const end = host.messages.find((m) => m.type === "tool_end" && m.tool === "tap");
+	const end = host.messages.find((m) => m.type === "tool_end" && m.tool === "native_tap");
 	assert.equal(end.isError, true);
 	assert.match(end.output, /declined/);
 	// Ended: the model was not asked again after the blocked tap.
@@ -661,7 +661,7 @@ test("notes stay in the model's context after their screen is pruned, and never 
 	});
 	await phoneRun(host, "notes");
 	const input = JSON.parse(mock.requests.at(-1).body).input;
-	const note = input.find((i) => i.type === "function_call" && i.name === "note");
+	const note = input.find((i) => i.type === "function_call" && i.name === "native_note");
 	assert.match(note.arguments, /from Ann, ship by Friday/);
 	const outputs = input.filter((i) => i.type === "function_call_output").map((i) => JSON.stringify(i.output));
 	assert.match(outputs[0], /omitted/); // screen 1, which the note was taken from
@@ -921,7 +921,7 @@ test("a screenshot that comes back as a message (not a JPEG) reaches the model a
 	host.call("prompt", { session: "s", text: "look [[script:shot]]" });
 	await host.waitFor("idle", (m) => m.session === "s", 15_000);
 	const t = host.messages.filter((m) => m.type === "transcript" && m.session === "s").at(-1).messages;
-	const shot = t.find((m) => m.role === "toolResult" && m.toolName === "screenshot");
+	const shot = t.find((m) => m.role === "toolResult" && m.toolName === "native_screenshot");
 	assert.ok(shot.content.every((c) => c.type === "text"), "no image part");
 	assert.match(shot.content[0].text, /hasn't opened an app/);
 });
@@ -956,12 +956,12 @@ test("the supervisor's tools reach Kotlin with the session and their arguments, 
 	assert.ok(calls.every((c) => c.session === "sup"));
 	// pi-host sends each call as the model made it: the tool's name and arguments (Kotlin's ToolRouter shapes them).
 	const raw = host.toolCalls.filter((c) => c.session === "sup");
-	assert.deepEqual(raw.map((c) => c.name), ["list_sessions", "create_session", "wait_for", "message_session", "wait_for", "get_session"]);
+	assert.deepEqual(raw.map((c) => c.name), ["native_list_sessions", "native_create_session", "native_wait_for", "native_message_session", "native_wait_for", "native_get_session"]);
 	assert.deepEqual(raw[1].args, { task: "Say hello in one word.", phone: false, title: "Hello helper" });
 	assert.deepEqual(raw[2].args, { ids: ["Hello helper"], timeout_seconds: 60 });
 	assert.ok(raw.every((c) => /./.test(c.call)), "each call has the core's own id");
-	assert.equal(host.messages.find((m) => m.type === "tool_end" && m.tool === "create_session").output, "started session s9");
-	assert.ok(!host.messages.some((m) => m.type === "tool_start" && m.tool === "read_screen"), "no phone tools for the supervisor");
+	assert.equal(host.messages.find((m) => m.type === "tool_end" && m.tool === "native_create_session").output, "started session s9");
+	assert.ok(!host.messages.some((m) => m.type === "tool_start" && m.tool === "native_read_screen"), "no phone tools for the supervisor");
 });
 
 test("a block that doesn't end the run (the supervisor's limit of eight new sessions) lets the model go on", async () => {
@@ -972,14 +972,14 @@ test("a block that doesn't end the run (the supervisor's limit of eight new sess
 		hostCalls: {
 			supervisor: () => `started ${++creates}`,
 			// As Kotlin's before_tool: the ninth create_session in one request is refused, and the run goes on.
-			before_tool: (m) => (m.tool === "create_session" && ++asked > 8 ? { block: true, terminate: false, reason: "At most 8 new sessions per request." } : null),
+			before_tool: (m) => (m.tool === "native_create_session" && ++asked > 8 ? { block: true, terminate: false, reason: "At most 8 new sessions per request." } : null),
 		},
 	});
 	await configure(host, "sup", { tools: "supervisor" });
 	host.call("prompt", { session: "sup", text: "go [[script:creates]]" });
 	await host.waitFor("idle", (m) => m.session === "sup", 15_000);
 	assert.equal(creates, 8);
-	const blocked = host.messages.filter((m) => m.type === "tool_end" && m.tool === "create_session" && m.isError);
+	const blocked = host.messages.filter((m) => m.type === "tool_end" && m.tool === "native_create_session" && m.isError);
 	assert.equal(blocked.length, 1);
 	assert.match(blocked[0].output, /At most 8/);
 	// Not terminated: the model was asked again after the blocked call, and answered.
@@ -1035,19 +1035,19 @@ test("a conversation from Telegram is told so, and send_file asks Kotlin to send
 	await host.waitFor("idle", (m) => m.session === "tg", 15_000);
 	const body = mock.requests[before].body;
 	assert.match(body, /from Telegram/);
-	assert.match(body, /"name":"send_file"/);
+	assert.match(body, /"name":"native_send_file"/);
 	assert.equal(sent.length, 0);
 	host.call("prompt", { session: "tg", text: "the chart please [[script:send_file]]" });
-	await host.waitFor("idle", (m) => m.session === "tg" && host.messages.some((x) => x.type === "tool_end" && x.tool === "send_file"), 15_000);
+	await host.waitFor("idle", (m) => m.session === "tg" && host.messages.some((x) => x.type === "tool_end" && x.tool === "native_send_file"), 15_000);
 	assert.deepEqual([sent[0].session, sent[0].path, sent[0].caption], ["tg", "chart.png", "The chart"]);
-	const ok = host.messages.find((m) => m.type === "tool_end" && m.tool === "send_file");
+	const ok = host.messages.find((m) => m.type === "tool_end" && m.tool === "native_send_file");
 	assert.match(ok.output, /sent chart.png/);
 	assert.equal(ok.isError, false);
 	// A file that didn't go is a failed step (a new conversation: the mock's script counts this one's tool results).
 	await configure(host, "tg3", { channel: "telegram" });
 	host.call("prompt", { session: "tg3", text: "again [[script:send_file]]" });
 	await host.waitFor("idle", (m) => m.session === "tg3", 15_000);
-	const failed = host.messages.find((m) => m.type === "tool_end" && m.tool === "send_file" && m.session === "tg3");
+	const failed = host.messages.find((m) => m.type === "tool_end" && m.tool === "native_send_file" && m.session === "tg3");
 	assert.equal(failed.isError, true);
 	assert.match(failed.output, /No such file/);
 	// Without bash it can't reach Termux, so no send_file.
@@ -1055,7 +1055,7 @@ test("a conversation from Telegram is told so, and send_file asks Kotlin to send
 	const b2 = mock.requests.length;
 	host.call("prompt", { session: "tg2", text: "hello" });
 	await host.waitFor("idle", (m) => m.session === "tg2", 15_000);
-	assert.doesNotMatch(mock.requests[b2].body, /"name":"send_file"/);
+	assert.doesNotMatch(mock.requests[b2].body, /"name":"native_send_file"/);
 	assert.match(mock.requests[b2].body, /from Telegram/);
 });
 

@@ -98,7 +98,7 @@ class PhoneActions(private val context: Context) {
             "press_key" -> when (a.getString("key")) {
                 "back" -> (if (t.io.key(android.view.KeyEvent.KEYCODE_BACK)) "pressed back" else "could not press back").settled()
                 "enter" -> enterVirtual(svc, t, null).settled()
-                else -> "This task runs on a screen of its own, without a home screen or recent apps: use open_app to switch apps."
+                else -> "This task runs on a screen of its own, without a home screen or recent apps: use native_open_app to switch apps."
             }
             "open_app" -> openOnDisplay(svc, t, a.getString("app")).settled(maxMs = 5_000)
             "screenshot" -> Shot.forModel(t.width, t.height).let { (w, h) ->
@@ -162,7 +162,7 @@ class PhoneActions(private val context: Context) {
         if (after != null && t.displayId !in after.displaysOf(pkg)) {
             return "$label opened, but on another screen (it can have only one window, which is in use there). Use another app or wait."
         }
-        if (!shown) return "opened $label ($pkg), but it is still starting (nothing to read after ${ms / 1000} s); wait a few seconds, then call read_screen"
+        if (!shown) return "opened $label ($pkg), but it is still starting (nothing to read after ${ms / 1000} s); wait a few seconds, then call native_read_screen"
         return "opened $label ($pkg)"
     }
 
@@ -252,7 +252,7 @@ class PhoneActions(private val context: Context) {
     private suspend fun typeVirtual(svc: AgentAccessibilityService, t: Target.Virtual, text: String, submit: Boolean): String {
         if (!debugNoClipboard && svc.withClipboard(text) { t.io.key(android.view.KeyEvent.KEYCODE_PASTE) }) {
             val typed = "pasted the text into the focused field (if this app hides its screen, check with a screenshot; " +
-                "if it isn't there, tap_at the field first and try again)"
+                "if it isn't there, native_tap_at the field first and try again)"
             return if (submit) "$typed; ${enterVirtual(svc, t, null)}" else typed
         }
         // No clipboard (some phones block it): type through the keyboard instead.
@@ -279,7 +279,7 @@ class PhoneActions(private val context: Context) {
             while (svc.inputPackage() != pkg && android.os.SystemClock.uptimeMillis() - start < KEYBOARD_WAIT_MS) kotlinx.coroutines.delay(50)
             val r = svc.typeIntoFocused(text, submit, onlyIn = pkg)
             android.util.Log.i(TAG, "typed by keyboard on display $typing for ${t.displayId} after ${android.os.SystemClock.uptimeMillis() - start} ms: $r")
-            return if (r.startsWith("typed")) "$r (check with a screenshot; if it isn't there, tap_at the field first and try again)" else r
+            return if (r.startsWith("typed")) "$r (check with a screenshot; if it isn't there, native_tap_at the field first and try again)" else r
         } finally {
             if (!t.io.moveTaskTo(task.id, t.displayId)) android.util.Log.w(TAG, "task ${task.id} not moved back to display ${t.displayId}")
         }
@@ -344,7 +344,7 @@ class PhoneActions(private val context: Context) {
         private const val KEYBOARD_WAIT_MS = 2_000L
         private const val TAG = "PhoneActions"
         private const val NOT_LEFT_YET = "小维助手 (this assistant) is in front of the screen: this task hasn't opened an app yet. " +
-            "Open the app you need with open_app first."
+            "Open the app you need with native_open_app first."
         private const val NO_ENTER = "could not press enter: no text field has focus. Tap the field first, or tap the app's own Go / Search button or a suggestion"
         /** Actions after which an app may have opened a new window. */
         private val LAUNCHING = setOf("tap", "tap_at", "drag", "long_press", "type_text", "press_key", "open_app")

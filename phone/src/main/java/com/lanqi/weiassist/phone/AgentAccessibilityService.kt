@@ -140,7 +140,7 @@ class AgentAccessibilityService : AccessibilityService() {
         val nodes = HashMap<Int, AccessibilityNodeInfo>()
         nodesByDisplay[display] = nodes
         val root = rootOf(display) ?: return if (isMain(display)) "(screen not readable right now; wait and try again)"
-            else "(nothing on this task's screen yet: use open_app)"
+            else "(nothing on this task's screen yet: use native_open_app)"
         // Never let the agent operate 小维助手 itself (its Stop / sign-out buttons, its own settings).
         if (root.packageName == packageName) return OWN_APP
         val size = resources.displayMetrics
@@ -185,13 +185,13 @@ class AgentAccessibilityService : AccessibilityService() {
             for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1, if (useful) label else parentLabel) }
         }
         walk(root, 0, "")
-        if (omitted > 0) out.append("(… more elements not listed; scroll or use screenshot)\n")
+        if (omitted > 0) out.append("(… more elements not listed; native_scroll or use native_screenshot)\n")
         return out.toString()
     }
 
     // ---- hands ------------------------------------------------------------------------------------
     private fun node(id: Int, display: Int = 0): AccessibilityNodeInfo {
-        val n = nodesByDisplay[display]?.get(id) ?: error("no element [$id]; call read_screen again")
+        val n = nodesByDisplay[display]?.get(id) ?: error("no element [$id]; call native_read_screen again")
         check(n.packageName != packageName && (!isMain(display) || rootInActiveWindow?.packageName != packageName)) { OWN_APP }
         return n
     }
@@ -442,7 +442,7 @@ class AgentAccessibilityService : AccessibilityService() {
         private const val MAX_ELEMENTS = 220
         private const val OWN_APP =
             "The assistant app itself is in front (the user is looking at it). Do not operate it. " +
-                "Use open_app to go back to the app you were working in, or stop and report to the user."
+                "Use native_open_app to go back to the app you were working in, or stop and report to the user."
 
         /** The running service, or null when the user hasn't turned it on. */
         @Volatile var instance: AgentAccessibilityService? = null

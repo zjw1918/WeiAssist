@@ -1,5 +1,6 @@
 package com.lanqi.weiassist.agent
 
+import com.lanqi.weiassist.core.ToolNames
 import org.json.JSONObject
 
 /**
@@ -50,6 +51,9 @@ object SessionReducer {
         m.optString("subagent").takeIf { it.isNotEmpty() && m.optString("type") in SUBAGENT_EVENTS }
             ?.let { subagent(s, it, m, now) } ?: own(s, m, now, friendly)
 
+    /** The tool an event is about, by its bare name: steps, labels and saved chats don't carry the native_ prefix. */
+    private fun toolOf(m: JSONObject) = ToolNames.bare(m.optString("tool"))
+
     private fun own(s: SessionState, m: JSONObject, now: Long, friendly: (String) -> String): SessionState = when (m.optString("type")) {
         // Text after reasoning: the reasoning is over even if its end got lost.
         "text_delta" -> s.endThinking(null, now).copy(streaming = s.streaming + m.optString("delta"))
@@ -69,10 +73,10 @@ object SessionReducer {
         }
         "tool_start" -> {
             val args = m.optJSONObject("args")
-            val app = if (m.optString("tool") == "open_app") args?.optString("app") else null
+            val app = if (toolOf(m) == "open_app") args?.optString("app") else null
             // The agent's plan, from either core's todo_write (each call is the whole list).
-            val plan = if (m.optString("tool") == "todo_write") Plan.parse(args) else null
-            s.endThinking(null, now).add(step(m.optString("tool"), args), now)
+            val plan = if (toolOf(m) == "todo_write") Plan.parse(args) else null
+            s.endThinking(null, now).add(step(toolOf(m), args), now)
                 .copy(run = s.run?.let { it.copy(steps = it.steps + 1) })
                 .let { if (app != null) it.copy(summary = it.summary.copy(app = app)) else it }
                 .let { if (plan != null) it.copy(summary = it.summary.copy(plan = plan)) else it }
@@ -83,7 +87,7 @@ object SessionReducer {
             val output = m.optString("output")
             val out = resultLine(output)
             // The open step of this tool is the last Step without a result.
-            val i = s.items.indexOfLast { it is ChatItem.Step && it.ok == null && it.tool == m.optString("tool") }
+            val i = s.items.indexOfLast { it is ChatItem.Step && it.ok == null && it.tool == toolOf(m) }
             val items = if (i < 0) s.items else s.items.toMutableList().also {
                 it[i] = (it[i] as ChatItem.Step).let { st -> st.copy(ok = ok, result = out, screen = m.optInt("screen"), output = stepOutput(st.tool, output)) }
             }
@@ -157,9 +161,9 @@ object SessionReducer {
                     val e = k.endThinking(null, now).copy(streaming = "")
                     if (text.isBlank()) e else e.addItem(ChatItem.Assistant(text))
                 }
-                "tool_start" -> k.endThinking(null, now).addItem(step(m.optString("tool"), m.optJSONObject("args")))
+                "tool_start" -> k.endThinking(null, now).addItem(step(toolOf(m), m.optJSONObject("args")))
                 "tool_end" -> {
-                    val i = k.items.indexOfLast { it is ChatItem.Step && it.ok == null && it.tool == m.optString("tool") }
+                    val i = k.items.indexOfLast { it is ChatItem.Step && it.ok == null && it.tool == toolOf(m) }
                     if (i < 0) k else k.copy(items = k.items.toMutableList().also {
                         it[i] = (it[i] as ChatItem.Step).let { st ->
                             st.copy(ok = !m.optBoolean("isError"), result = resultLine(m.optString("output")), output = stepOutput(st.tool, m.optString("output")))
