@@ -121,8 +121,8 @@ export async function startHost({ credentials = null, customProviders = [], host
 		fetches.push({ method: m.method, url: m.url });
 		const fake = fakeFetch({ ...m, body: m.body ? Buffer.from(m.body, "base64").toString() : "" });
 		if (fake) {
-			ctx.PiHost.fetchHead(JSON.stringify({ id: m.id, status: fake.status, statusText: "", headers: { "content-type": "application/json" } }));
-			ctx.PiHost.fetchChunk(m.id, Buffer.from(JSON.stringify(fake.json)).toString("base64"));
+			ctx.PiHost.fetchHead(JSON.stringify({ id: m.id, status: fake.status, statusText: "", headers: fake.headers ?? { "content-type": "application/json" } }));
+			ctx.PiHost.fetchChunk(m.id, (fake.bytes ?? Buffer.from(JSON.stringify(fake.json))).toString("base64"));
 			ctx.PiHost.fetchEnd(m.id);
 			return;
 		}
@@ -158,8 +158,9 @@ export async function startHost({ credentials = null, customProviders = [], host
 				state.credentials = m.json;
 				break;
 			case "http_listen":
-				listening.add(m.port);
-				call("reply", { id: m.id, ok: true, value: null });
+				// As LoopbackServer does: port 0 is any free one, and the reply says which.
+				listening.add(m.port || 45678);
+				call("reply", { id: m.id, ok: true, value: m.port || 45678 });
 				break;
 			case "http_close":
 				listening.delete(m.port);
@@ -186,7 +187,7 @@ export async function startHost({ credentials = null, customProviders = [], host
 		location: { origin: "https://appassets.androidplatform.net" },
 		console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, structuredClone, performance,
 		TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, AbortSignal, DOMException, Event, EventTarget,
-		Headers: g.Headers, Request: g.Request, Response: g.Response, ReadableStream: g.ReadableStream, Blob: g.Blob,
+		Headers: g.Headers, Request: g.Request, Response: g.Response, ReadableStream: g.ReadableStream, WritableStream: g.WritableStream, TransformStream: g.TransformStream, Blob: g.Blob,
 		FormData: g.FormData, fetch: g.fetch, crypto: g.crypto, btoa, atob, navigator: g.navigator,
 	});
 

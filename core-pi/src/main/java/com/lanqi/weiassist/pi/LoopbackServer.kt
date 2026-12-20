@@ -25,10 +25,11 @@ class LoopbackServer(
 
     private val servers = mutableMapOf<Int, Pair<ServerSocket, Job>>()
 
-    /** Throws java.net.BindException when the port is taken (e.g. another app's login). */
-    fun listen(port: Int) {
-        close(port)
-        val socket = ServerSocket(port, 8, InetAddress.getByName("127.0.0.1")).apply { reuseAddress = true }
+    /** Returns the port: [wanted], or for 0 any free one. Throws java.net.BindException when it is taken (e.g. another app's login). */
+    fun listen(wanted: Int): Int {
+        close(wanted)
+        val socket = ServerSocket(wanted, 8, InetAddress.getByName("127.0.0.1")).apply { reuseAddress = true }
+        val port = socket.localPort
         val job = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
@@ -40,6 +41,7 @@ class LoopbackServer(
             }
         }
         servers[port] = socket to job
+        return port
     }
 
     fun closeAll() = servers.keys.toList().forEach(::close)

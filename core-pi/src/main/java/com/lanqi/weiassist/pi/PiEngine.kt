@@ -151,8 +151,7 @@ class PiEngine(context: Context, private val agentName: String) : AgentCore, Cor
             "http_listen" -> {
                 val result = JSONObject().put("id", m.getString("id"))
                 try {
-                    loopback.listen(m.getInt("port"))
-                    js("reply", result.put("ok", true))
+                    js("reply", result.put("ok", true).put("value", loopback.listen(m.getInt("port"))))
                 } catch (e: BindException) {
                     js("reply", result.put("ok", false).put("value", JSONObject().put("code", "EADDRINUSE").put("message", e.message)))
                 }
@@ -185,7 +184,8 @@ class PiEngine(context: Context, private val agentName: String) : AgentCore, Cor
     }
 
     // ---- commands to Pi ------------------------------------------------------------------------
-    override suspend fun login(provider: String, method: String) = call("login", JSONObject().put("provider", provider).put("type", method))
+    override suspend fun login(provider: String, method: String) =
+        call("login", JSONObject().put("provider", provider).put("type", method))
     override suspend fun answer(promptId: String, value: String) = call("answer", JSONObject().put("id", promptId).put("value", value))
     override suspend fun cancelLogin() = call("cancelLogin", null)
     override suspend fun logout(provider: String) = call("logout", JSONObject().put("provider", provider))

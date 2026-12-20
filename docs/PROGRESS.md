@@ -222,12 +222,15 @@ and risky taps approved from the chat; tried with a real bot on the realme.
   step and answered in the same run; steering then Stop shows *Not delivered* and no error.
 
 ### Providers: more of Pi's, and the user's own (2026-11-03)
-- **Built-in providers:** OpenAI, DeepSeek, OpenCode Zen and Go, Anthropic, Google, OpenRouter, xAI, Moonshot (intl
-  and CN) and Mistral, registered from one list in `pi-host/src/host.ts`. Only OpenAI offers OAuth
-  (`OAUTH_PROVIDERS`); the others sign in by API key until each OAuth flow is tried in the WebView (and the
-  provider allows a subscription in a third-party app). Agents get the session id as `sessionId`, which OpenCode
-  needs (`x-opencode-session`) and OpenAI uses for prompt caching.
-- **Generic sign-in screens:** cards and the key page come from Pi's provider name and auth methods, plus an
+- **Built-in providers:** Pi's whole list (`builtinProviders()`, 42 with chat models in Pi 1.10.0), not one kept here.
+  Signing in is Pi's own questions, shown by `SignInScreen` (`ui/Onboarding.kt`). What the app adds or leaves out, and
+  why, is in ARCHITECTURE ("Providers and sign-in are Pi's"). Each API-key provider's sign-in and first request is
+  covered by `host.test.mjs` with faked servers, not with real accounts.
+  Agents get the session id as `sessionId`, which OpenCode needs (`x-opencode-session`) and OpenAI uses for prompt
+  caching.
+- **Connecting a provider** (`ui/ConnectPicker.kt`, on the welcome screen and in the AI providers tab) asks as Pi's
+  `/login` does: account or API key, then the provider; Pi asks the rest (Codex: browser or code). The tab lists only connected ones.
+- **Generic sign-in screens:** the picker and the key page come from Pi's provider name and auth methods, plus an
   optional guide per provider (`GUIDES` in `ui/Onboarding.kt`: keys page, key prefix); out-of-credit errors name
   the provider; a provider without a default model starts with its first one that reads images.
 - **Custom providers:** any OpenAI-compatible endpoint (vLLM, Ollama, LM Studio, a relay), added from the AI
@@ -380,8 +383,8 @@ Tested 2026-11-03 with `--ez mainOnly true` (YouTube: found the channel's subscr
 - [ ] **Direct intents** where they beat UI automation: share, open URL, alarm, calendar.
 - [ ] **Per-app permissions** (allow / ask / never) and sensitive-screen detection (FLAG_SECURE, payment, OTP).
 - [ ] **Floating assistant bubble** and a wake word (voice input already reaches the supervisor through the phone's speech recognizer).
-- [x] **More providers** (2026-11-03): see *Providers* above. Later: OAuth for OpenRouter, Copilot and others,
-  each tried in the WebView; thinking levels for custom models (relays may reject the reasoning fields).
+- [x] **More providers** (2026-11-03): see *Providers* above. Since Pi 1.10.0: all of
+  Pi's, with its account sign-ins (Anthropic's left out). Later: each tried with a real account; thinking levels for custom models (relays may reject the reasoning fields).
 - [ ] **Attachments, later:** HyperOS's file picker hides text files, so they can't be picked there; images are
   kept in the Pi transcript (large conversations); other binary files picked in the app don't reach Termux yet
   (files from Telegram do, through `LoopbackTransfer`: the same could serve the app's own attachments).

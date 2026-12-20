@@ -31,17 +31,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.agent.Screen
-import com.lanqi.weiassist.ui.ApiKeySignIn
 import com.lanqi.weiassist.ui.AppTheme
 import com.lanqi.weiassist.ui.CustomProviderScreen
 import com.lanqi.weiassist.ui.ScanQrButton
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBarsPadding
-import com.lanqi.weiassist.ui.DeviceCodeSignIn
 import com.lanqi.weiassist.ui.HomeScreen
 import com.lanqi.weiassist.ui.Tab
-import com.lanqi.weiassist.ui.SubscriptionSignIn
+import com.lanqi.weiassist.ui.SignInScreen
 import com.lanqi.weiassist.ui.WelcomeScreen
 
 class MainActivity : ComponentActivity() {
@@ -147,6 +145,9 @@ fun MainActivity.App(vm: AppViewModel = viewModel()) {
     var homeTab by rememberSaveable { mutableStateOf(Tab.Sessions) }
     // The welcome screen's "custom provider" form is open.
     var welcomeCustom by rememberSaveable { mutableStateOf(false) }
+    // Where the welcome screen's provider picker is: cancelling a sign-in comes back to it; connected, it starts over.
+    var welcomeStep by rememberSaveable { mutableStateOf(com.lanqi.weiassist.ui.CONNECT_START) }
+    androidx.compose.runtime.LaunchedEffect(s.screen) { if (s.screen == Screen.Connected) welcomeStep = com.lanqi.weiassist.ui.CONNECT_START }
     if (s.screen == Screen.Connected) {
         HomeScreen(vm, s, homeTab) { homeTab = it }
         return
@@ -171,15 +172,12 @@ fun MainActivity.App(vm: AppViewModel = viewModel()) {
             when (val screen = s.screen) {
                 Screen.Welcome ->
                     if (welcomeCustom) CustomProviderScreen(vm, null) { welcomeCustom = false }
-                    else WelcomeScreen(s.providers, s.piVersion, s.signIn.error, vm::signIn, { welcomeCustom = true }, { vm.selectSource(com.lanqi.weiassist.agent.ProviderSource.Gateway) })
+                    else WelcomeScreen(s.providers, s.piVersion, s.signIn.error, welcomeStep, { welcomeStep = it }, vm::signIn, { welcomeCustom = true }, { vm.selectSource(com.lanqi.weiassist.agent.ProviderSource.Gateway) })
                 is Screen.SigningIn -> {
                     // Sign-in is a state, not a navigation destination: Back cancels it like the Cancel button,
                     // returning to where it started, instead of closing the app.
                     BackHandler { vm.cancelSignIn() }
-                    if (screen.method.type == "oauth" && screen.provider == "xai")
-                        DeviceCodeSignIn(s.providers.firstOrNull { it.id == screen.provider }?.name ?: "xAI", s.signIn.userCode, s.signIn.progress, vm::reopenBrowser, vm::cancelSignIn)
-                    else if (screen.method.type == "oauth") SubscriptionSignIn(s.signIn.authUrl, s.signIn.progress, s.signIn.prompt, vm::reopenBrowser, vm::submitPrompt, vm::cancelSignIn)
-                    else ApiKeySignIn(s.providers.firstOrNull { it.id == screen.provider }, s.signIn.prompt, s.signIn.progress, vm::submitPrompt, vm::cancelSignIn)
+                    SignInScreen(s.providers.firstOrNull { it.id == screen.provider }, screen.method, s.signIn, vm::reopenBrowser, vm::submitPrompt, vm::cancelSignIn)
                 }
                 Screen.Starting, Screen.Connected -> Unit
             }

@@ -9,6 +9,7 @@ import org.json.JSONObject
  * The app has one accounts core. Other cores take their model settings from it.
  */
 interface CoreAccounts {
+    /** [method]: "oauth" (an account) or "api_key"; whatever else it needs, the core asks (`auth_prompt`). */
     suspend fun login(provider: String, method: String)
     /** Answer a sign-in prompt (an `auth_prompt` event). */
     suspend fun answer(promptId: String, value: String)

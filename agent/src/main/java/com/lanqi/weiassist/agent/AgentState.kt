@@ -1,6 +1,6 @@
 package com.lanqi.weiassist.agent
 
-/** One sign-in method, exactly as Pi's provider declares it. */
+/** One sign-in method, as Pi's provider declares it: "oauth" (an account) or "api_key". */
 data class AuthMethod(val type: String, val name: String, val label: String?, val subscription: Boolean)
 
 /** A chat model as Pi describes it, with the thinking levels Pi says it supports. */
@@ -12,8 +12,15 @@ data class ProviderInfo(
     val custom: Boolean = false,
 )
 
-/** A question Pi's login flow is asking (Pi's AuthPrompt): "secret" = API key, "manual_code" = pasted redirect URL. */
-data class PendingPrompt(val id: String, val type: String, val message: String, val placeholder: String?)
+/**
+ * A question Pi's login flow is asking (Pi's AuthPrompt): "secret" = API key, "text", "select" = one of [options],
+ * "manual_code" = the redirect address, pasted.
+ */
+data class PendingPrompt(val id: String, val type: String, val message: String, val placeholder: String?, val options: List<PromptOption> = emptyList())
+data class PromptOption(val id: String, val label: String, val description: String?)
+
+/** Something Pi's login flow tells the user (Pi's "info" event), with the pages it names: label to address. */
+data class SignInInfo(val message: String, val links: List<Pair<String, String>>)
 
 sealed interface Screen {
     data object Starting : Screen
@@ -26,9 +33,10 @@ sealed interface Screen {
 /** Where a sign-in stands: what Pi asked for and what it reported. */
 data class SignInState(
     val authUrl: String? = null,
-    /** A device-code sign-in (xAI): the code the user confirms at [authUrl]. */
+    /** A device-code sign-in: the code the user confirms at [authUrl]. */
     val userCode: String? = null,
     val progress: String? = null,
+    val info: SignInInfo? = null,
     val prompt: PendingPrompt? = null,
     val error: String? = null,
 )

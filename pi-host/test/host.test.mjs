@@ -1,7 +1,10 @@
 // End-to-end tests of the shipped Pi bundle: Pi's own login, Agent, OpenAI adapter and our adapter
 // code, talking to a mock OpenAI server through the same bridge protocol Kotlin implements.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { crc32 } from "node:zlib";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { MOCK_REPLY, startMock } from "../../tools/mock-openai.mjs";
 import { buildBundle, startHost, toolSpecsFor } from "./harness.mjs";
 
@@ -21,8 +24,6 @@ test("starts and offers Pi's two OpenAI sign-in methods", async () => {
 	assert.deepEqual(openai.methods.map((m) => m.type), ["oauth", "api_key"]);
 	assert.equal(openai.methods[0].subscription, true);
 	assert.equal(openai.credential, null);
-	assert.ok(openai.models.length > 0, "Pi's model catalog is bundled");
-	assert.ok(openai.models.every((m) => Array.isArray(m.thinkingLevels)), "each model lists Pi's thinking levels");
 });
 
 test("offers Pi's DeepSeek provider with its API-key sign-in and models", async () => {
@@ -30,7 +31,6 @@ test("offers Pi's DeepSeek provider with its API-key sign-in and models", async 
 	const status = await host.waitFor("status");
 	const deepseek = status.providers.find((p) => p.id === "deepseek");
 	assert.deepEqual(deepseek.methods.map((m) => m.type), ["api_key"]);
-	assert.ok(deepseek.models.some((m) => m.id === "deepseek-flash"), "the app's default DeepSeek model is in Pi's catalog");
 	host.call("login", { provider: "deepseek", type: "api_key" });
 	const prompt = await host.waitFor("auth_prompt");
 	host.call("answer", { id: prompt.id, value: "sk-ds" });
@@ -38,16 +38,134 @@ test("offers Pi's DeepSeek provider with its API-key sign-in and models", async 
 	assert.deepEqual(JSON.parse(host.state.credentials).deepseek, { type: "api_key", key: "sk-ds" });
 });
 
-test("offers more of Pi's providers, by API key (xAI also by subscription), each with a model that reads images", async () => {
+/** Sign in as the user would, answering each of Pi's questions with [answer]; returns the questions. */
+async function signIn(host, provider, type, answer) {
+	host.clear();
+	host.call("login", { provider, type });
+	const asked = [];
+	for (;;) {
+		const next = await host.waitFor("auth_prompt", (m) => !asked.includes(m)).then((m) => m, (e) => { throw new Error(`${provider}: ${e.message}`); });
+		asked.push(next);
+		host.call("answer", { id: next.id, value: answer(next.prompt) });
+		const after = await Promise.race([
+			host.waitFor("login_done"), host.waitFor("login_failed"), host.waitFor("auth_prompt", (m) => !asked.includes(m)),
+		].map((p) => p.catch(() => null)));
+		if (after?.type === "login_failed") throw new Error(`${provider}: ${after.message}`);
+		if (after?.type === "login_done") return asked.map((m) => m.prompt);
+	}
+}
+const answerKey = (p) => (p.type === "select" ? p.options[0].id : p.type === "secret" ? "the-key" : /endpoint/.test(p.message) ? "https://res.openai.azure.com" : "acc-1");
+
+test("offers every provider of Pi's that has chat models, with Pi's own sign-in methods", async () => {
 	const host = await startHost();
 	const status = await host.waitFor("status");
-	const ids = status.providers.map((p) => p.id);
-	for (const id of ["opencode", "opencode-go", "anthropic", "google", "openrouter", "xai", "moonshotai", "mistral"]) assert.ok(ids.includes(id), id);
-	for (const p of status.providers) {
-		const oauth = p.id === "openai" || p.id === "xai";
-		assert.deepEqual(p.methods.map((m) => m.type), oauth ? ["oauth", "api_key"] : ["api_key"], p.id);
-		assert.ok(p.models.some((m) => m.input?.includes("image")), `${p.id} has a model that reads images`);
+	const pi = builtinProviders().filter((p) => p.getModels().length > 0);
+	assert.ok(pi.length > 40);
+	assert.deepEqual(status.providers.map((p) => p.id).sort(), pi.map((p) => p.id).sort());
+	assert.equal(status.providers[0].id, "openai", "the well-known ones come first");
+	for (const p of pi) {
+		// Anthropic lets only its own apps use Claude accounts.
+		const expected = [p.auth.oauth && p.id !== "anthropic" && "oauth", p.auth.apiKey?.login && "api_key"].filter(Boolean);
+		assert.deepEqual(status.providers.find((x) => x.id === p.id).methods.map((m) => m.type), expected, p.id);
 	}
+	host.call("login", { provider: "anthropic", type: "oauth" });
+	await new Promise((r) => setTimeout(r, 50));
+	assert.ok(!host.messages.some((m) => m.type === "auth_event" || m.type === "auth_prompt"), "not even when asked for");
+});
+
+test("the app's default models are in Pi's catalog, and read images", () => {
+	const kt = readFileSync(new URL("../../agent/src/main/java/com/lanqi/weiassist/agent/AgentReducer.kt", import.meta.url), "utf8");
+	const defaults = Object.fromEntries([...kt.matchAll(/^\s+"([\w-]+)" to "([^"]+)",$/gm)].map((m) => [m[1], m[2]]));
+	for (const p of builtinProviders()) {
+		if (!p.getModels().length) continue;
+		assert.ok(p.getModels().find((m) => m.id === defaults[p.id])?.input.includes("image"), `${p.id}: ${defaults[p.id]}`);
+	}
+});
+
+test("every provider with an API key signs in through Pi's own questions and sends the model a request", async () => {
+	const requests = [];
+	const host = await startHost({ fakeFetch: (m) => { requests.push(m); return { status: 401, json: { error: { message: "bad key" }, message: "bad key" } }; } });
+	const { providers } = await host.waitFor("status");
+	const asked = {};
+	for (const p of providers.filter((x) => x.methods.some((m) => m.type === "api_key"))) {
+		asked[p.id] = (await signIn(host, p.id, "api_key", answerKey)).map((q) => q.type);
+		const list = host.messages.filter((m) => m.type === "status").at(-1).providers.find((x) => x.id === p.id).models;
+		assert.ok(list.length > 0, `${p.id} lists its models once signed in`);
+		requests.length = 0;
+		host.call("configure", { session: p.id, provider: p.id, modelId: list[0].id, thinkingLevel: "off" });
+		await host.waitFor("configured", (m) => m.session === p.id);
+		host.call("prompt", { session: p.id, text: "hi" });
+		await host.waitFor("idle", (m) => m.session === p.id, 20_000);
+		const sent = requests.find((r) => r.method === "POST");
+		assert.ok(sent, `${p.id} sends a request: ${JSON.stringify(host.messages.filter((m) => m.session === p.id).at(-2))?.slice(0, 400)}`);
+		assert.match(sent.url, /^https:\/\/[^{}]+$/, `${p.id}: a complete address`);
+		assert.ok(JSON.stringify([sent.url, sent.headers]).includes("the-key"), `${p.id}: with the key (${sent.url})`);
+	}
+	// The ones that ask for more than a key; choices that need a computer (AWS profiles, gcloud) are left out.
+	const more = Object.fromEntries(Object.entries(asked).filter(([, q]) => q.length > 1));
+	assert.deepEqual(more, { azure: ["secret", "text"], "cloudflare-ai-gateway": ["secret", "text", "text"], "cloudflare-workers-ai": ["secret", "text"] });
+});
+
+/** One event of AWS's binary event stream. */
+function awsEvent(type, payload) {
+	const header = (k, v) => Buffer.concat([Buffer.from([k.length]), Buffer.from(k), Buffer.from([7, v.length >> 8, v.length & 255]), Buffer.from(v)]);
+	const headers = Buffer.concat([header(":event-type", type), header(":content-type", "application/json"), header(":message-type", "event")]);
+	const body = Buffer.from(JSON.stringify(payload));
+	const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
+	const prelude = Buffer.concat([u32(headers.length + body.length + 16), u32(headers.length)]);
+	const start = Buffer.concat([prelude, u32(crc32(prelude)), headers, body]);
+	return Buffer.concat([start, u32(crc32(start))]);
+}
+
+test("Amazon Bedrock chats with an API key: the reply arrives over AWS's binary stream", async () => {
+	let sent;
+	const host = await startHost({
+		credentials: JSON.stringify({ "amazon-bedrock": { type: "api_key", key: "aws-key" } }),
+		fakeFetch: (m) => {
+			sent = m;
+			return {
+				status: 200, headers: { "content-type": "application/vnd.amazon.eventstream" },
+				bytes: Buffer.concat([
+					awsEvent("messageStart", { role: "assistant" }),
+					awsEvent("contentBlockDelta", { contentBlockIndex: 0, delta: { text: "hello from bedrock" } }),
+					awsEvent("contentBlockStop", { contentBlockIndex: 0 }),
+					awsEvent("messageStop", { stopReason: "end_turn" }),
+					awsEvent("metadata", { usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 }, metrics: { latencyMs: 1 } }),
+				]),
+			};
+		},
+	});
+	host.call("configure", { session: "b", provider: "amazon-bedrock", modelId: "global.anthropic.claude-sonnet-5-5", thinkingLevel: "off" });
+	await host.waitFor("configured", (m) => m.session === "b");
+	host.call("prompt", { session: "b", text: "hi" });
+	await host.waitFor("idle", (m) => m.session === "b");
+	assert.match(sent.url, /^https:\/\/bedrock-runtime\.[\w-]+\.amazonaws\.com\/model\//);
+	assert.equal(sent.headers.authorization, "Bearer aws-key");
+	assert.equal(host.messages.filter((m) => m.type === "text_delta").map((m) => m.delta ?? m.text).join(""), "hello from bedrock");
+});
+
+test("OpenRouter signs in with an account: the callback server gets any free port, which the page is told", async () => {
+	const host = await startHost({ fakeFetch: (m) => (m.url === "https://openrouter.ai/api/v1/auth/keys" ? { status: 200, json: { key: "sk-or-made" } } : null) });
+	host.call("login", { provider: "openrouter", type: "oauth" });
+	const ev = await host.waitFor("auth_event", (m) => m.event.type === "auth_url");
+	const callback = new URL(new URL(ev.event.url).searchParams.get("callback_url"));
+	assert.equal(callback.port, "45678");
+	host.call("http", { port: 45678, id: "r", url: `${callback.pathname}?code=c`, method: "GET" });
+	await host.waitFor("login_done", (m) => m.provider === "openrouter");
+	assert.equal(JSON.parse(host.state.credentials).openrouter.access, "sk-or-made");
+	assert.equal(host.listening.size, 0);
+});
+
+test("GitHub Copilot's optional question can be left empty, and its device code follows", async () => {
+	const host = await startHost({ fakeFetch: (m) => (m.url === "https://github.com/login/device/code" ? { status: 200, json: { device_code: "d", user_code: "GH-1", verification_uri: "https://github.com/login/device", interval: 5, expires_in: 900 } } : { status: 200, json: { error: "authorization_pending" } }) });
+	host.call("login", { provider: "github-copilot", type: "oauth" });
+	const q = await host.waitFor("auth_prompt");
+	assert.equal(q.prompt.type, "text");
+	host.call("answer", { id: q.id, value: "" });
+	const ev = await host.waitFor("auth_event", (m) => m.event.type === "device_code");
+	assert.equal(ev.event.userCode, "GH-1");
+	host.call("cancelLogin");
+	await host.waitFor("login_failed", (m) => m.message === "cancelled");
 });
 
 test("API-key sign-in goes through Pi's own login and is mirrored to Kotlin", async () => {
@@ -324,6 +442,92 @@ test("xAI sign-in shows Pi's device code and saves the token once it is approved
 	assert.equal(saved.access, "xai-at");
 	const after = await host.waitFor("status", (m) => m.providers.find((p) => p.id === "xai").credential === "oauth");
 	assert.ok(after.providers.find((p) => p.id === "xai").models.length > 0, "an xAI sign-in reaches xAI's models");
+});
+
+/** A Codex access token: Pi reads the ChatGPT account from it. */
+const codexToken = `h.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc-1" } }))}.s`;
+const codexCredentials = JSON.stringify({ "openai-codex": { type: "oauth", access: codexToken, refresh: "r", expires: Date.now() + 3_600_000, accountId: "acc-1" } });
+
+/** Start a Codex sign-in, answering Pi's question about the way to do it. */
+async function codexWay(host, way) {
+	host.call("login", { provider: "openai-codex", type: "oauth" });
+	const q = await host.waitFor("auth_prompt");
+	assert.equal(q.prompt.type, "select");
+	assert.deepEqual(q.prompt.options.map((o) => o.id), ["browser", "device_code"]);
+	host.call("answer", { id: q.id, value: way });
+}
+
+test("OpenAI Codex signs in through the browser too: the redirect to the loopback port saves the token", async () => {
+	let exchanged;
+	const host = await startHost({
+		fakeFetch: (m) => {
+			if (m.url !== "https://auth.openai.com/oauth/token") return null;
+			exchanged = new URLSearchParams(m.body);
+			return { status: 200, json: { access_token: codexToken, refresh_token: "cr", expires_in: 3600 } };
+		},
+	});
+	await codexWay(host, "browser");
+	const ev = await host.waitFor("auth_event", (m) => m.event.type === "auth_url");
+	const url = new URL(ev.event.url);
+	assert.equal(url.searchParams.get("redirect_uri"), "http://localhost:1455/auth/callback");
+	assert.match(url.searchParams.get("state"), /^[0-9a-f]{32}$/);
+	assert.ok(host.listening.has(1455));
+	await host.waitFor("auth_prompt", (m) => m.prompt.type === "manual_code");
+	host.call("http", { port: 1455, id: "r1", url: "/auth/callback?code=x&state=wrong", method: "GET" });
+	assert.equal((await host.waitFor("http_response", (m) => m.id === "r1")).status, 400);
+	host.call("http", { port: 1455, id: "r2", url: `/auth/callback?code=ac&state=${url.searchParams.get("state")}`, method: "GET" });
+	assert.equal((await host.waitFor("http_response", (m) => m.id === "r2")).status, 200);
+	await host.waitFor("login_done", (m) => m.provider === "openai-codex");
+	assert.equal(exchanged.get("code"), "ac");
+	assert.ok(exchanged.get("code_verifier"));
+	assert.equal(JSON.parse(host.state.credentials)["openai-codex"].accountId, "acc-1");
+	assert.equal(host.listening.size, 0);
+});
+
+test("OpenAI Codex sign-in shows Pi's device code and saves the token", async () => {
+	let polls = 0;
+	const host = await startHost({
+		fakeFetch: (m) => {
+			if (m.url === "https://auth.openai.com/api/accounts/deviceauth/usercode") return { status: 200, json: { device_auth_id: "d1", user_code: "WXYZ-12345", interval: "1" } };
+			if (m.url === "https://auth.openai.com/api/accounts/deviceauth/token") {
+				return ++polls === 1 ? { status: 403, json: {} } : { status: 200, json: { authorization_code: "ac", code_verifier: "cv" } };
+			}
+			if (m.url === "https://auth.openai.com/oauth/token") return { status: 200, json: { access_token: codexToken, refresh_token: "cr", expires_in: 3600 } };
+			return null;
+		},
+	});
+	await codexWay(host, "device_code");
+	const ev = await host.waitFor("auth_event", (m) => m.event.type === "device_code");
+	assert.equal(ev.event.userCode, "WXYZ-12345");
+	assert.equal(ev.event.verificationUri, "https://auth.openai.com/codex/device");
+	await host.waitFor("login_done", (m) => m.provider === "openai-codex", 15_000);
+	const saved = JSON.parse(host.state.credentials)["openai-codex"];
+	assert.deepEqual([saved.type, saved.access, saved.refresh, saved.accountId], ["oauth", codexToken, "cr", "acc-1"]);
+});
+
+test("OpenAI Codex chats over HTTP streaming, as the signed-in account", async () => {
+	const host = await startHost({ credentials: codexCredentials });
+	const before = mock.requests.length;
+	host.call("configure", { session: "cx", provider: "openai-codex", modelId: "gpt-6.1-terra", thinkingLevel: "medium", baseUrl: mock.url });
+	const c = await host.waitFor("configured", (m) => m.session === "cx");
+	assert.deepEqual([c.api, c.auth], ["openai-codex-responses", "oauth"]);
+	host.call("prompt", { session: "cx", text: "hi" });
+	await host.waitFor("idle", (m) => m.session === "cx");
+	const sent = mock.requests.slice(before);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].url, "/v1/codex/responses");
+	assert.equal(sent[0].headers.authorization, `Bearer ${codexToken}`);
+	assert.equal(sent[0].headers["chatgpt-account-id"], "acc-1");
+	assert.ok(JSON.stringify(host.messages.filter((m) => m.session === "cx")).includes(MOCK_REPLY.slice(0, 10)), "the reply streams back");
+});
+
+test("another core reaches OpenAI Codex as a Responses route, with the account added by the key proxy", async () => {
+	const host = await startHost({ credentials: codexCredentials });
+	const route = (await query(host, "coreRoutes")).find((r) => r.id === "openai-codex");
+	assert.deepEqual([route.api, route.baseUrl], ["openai-responses", "https://chatgpt.com/backend-api/codex"]);
+	assert.equal(route.models.find((m) => m.id === "gpt-6.1-terra").reasoningEfforts.medium, "medium");
+	const auth = await query(host, "providerAuth", { provider: "openai-codex" });
+	assert.deepEqual([auth.apiKey, auth.baseUrl, auth.headers["chatgpt-account-id"]], [codexToken, "https://chatgpt.com/backend-api/codex", "acc-1"]);
 });
 
 test("a model Pi doesn't know is reported as an error, not a crash", async () => {

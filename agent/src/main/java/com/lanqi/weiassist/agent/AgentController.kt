@@ -528,7 +528,8 @@ class AgentController(context: Context) {
 
     fun submitPrompt(value: String) {
         val p = _state.value.signIn.prompt ?: return
-        if (value.isBlank()) return
+        // Some of Pi's questions are optional (e.g. a company's own GitHub): those may be left empty.
+        if (value.isBlank() && p.type != "text") return
         _state.update { it.copy(signIn = it.signIn.copy(prompt = null)) }
         scope.launch { accounts.answer(p.id, value.trim()) }
     }

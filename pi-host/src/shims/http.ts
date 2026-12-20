@@ -41,8 +41,10 @@ class Server {
 		this.port = port;
 		this.host = host;
 		bridgeCall("http_listen", { port, host }).then(
-			() => {
-				servers.set(port, this);
+			(bound) => {
+				// Port 0 asks for any free one: Kotlin says which.
+				this.port = Number(bound) || port;
+				servers.set(this.port, this);
 				cb?.();
 			},
 			(err) => this.emit("error", Object.assign(new Error(String(err.message ?? err)), { code: err.code })),

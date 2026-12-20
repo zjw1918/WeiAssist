@@ -12,26 +12,19 @@ import {
 	type Credential,
 	type CredentialStore,
 	createModels,
+	type Provider,
 	createProvider,
 	envApiKeyAuth,
 	InMemoryCredentialStore,
 	isContextOverflow,
 	type Model,
 } from "@earendil-works/pi-ai";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
-import { moonshotaiProvider } from "@earendil-works/pi-ai/providers/moonshotai";
-import { moonshotaiCnProvider } from "@earendil-works/pi-ai/providers/moonshotai-cn";
-import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
+import { setBedrockProviderModule } from "@earendil-works/pi-ai/api/bedrock-converse-stream.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
-import { opencodeProvider } from "@earendil-works/pi-ai/providers/opencode";
-import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 // Pi's catalog of models OpenAI offers to ChatGPT accounts ("Codex with a ChatGPT account").
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 // Pi's public entry point for embedding its OAuth flows in a bundle (what Pi's own standalone binary
@@ -51,6 +44,8 @@ declare const __PI_VERSION__: string;
 globalThis.fetch = nativeFetch as typeof fetch;
 
 registerBunOAuthFlows();
+// Same for Amazon Bedrock, which Pi otherwise imports in a way no bundler follows.
+setBedrockProviderModule(bedrockProviderModule);
 
 /** Pi's in-memory store, mirrored to Kotlin (encrypted with the Android Keystore) after every write. */
 class MirroredCredentialStore implements CredentialStore {
@@ -81,21 +76,38 @@ class MirroredCredentialStore implements CredentialStore {
 
 const credentials = new MirroredCredentialStore();
 const models = createModels({ credentials });
-// The providers offered here, in the order the app lists them. Adding one is a line here; the app
-// builds its sign-in screens from what status() reports (Pi's provider name and auth methods).
-// Each needs a model that reads images (phone tasks send screenshots), and nothing beyond a key or
-// a tested sign-in (not Bedrock, Vertex, Azure or Cloudflare, which need cloud accounts).
-for (const p of [
-	openaiProvider(), deepseekProvider(), opencodeProvider(), opencodeGoProvider(), anthropicProvider(), googleProvider(),
-	openrouterProvider(), xaiProvider(), moonshotaiProvider(), moonshotaiCnProvider(), mistralProvider(),
-]) models.setProvider(p);
+// The providers are Pi's own list, whole: a new one in Pi is offered here with the next Pi, and the app builds its
+// sign-in screens from what Pi declares and asks (status(), interaction()). This only puts well-known ones first.
+const FIRST = ["openai", "openai-codex", "deepseek", "opencode", "opencode-go", "anthropic", "google", "openrouter", "xai", "moonshotai", "moonshotai-cn", "mistral"];
+const rank = (p: Provider) => (FIRST.indexOf(p.id) + 1 || FIRST.length + 1);
+for (const p of builtinProviders().sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))) models.setProvider(p.id === "azure" ? askingAzureEndpoint(p) : p);
+
+/** Pi asks for Azure's key only and reads the resource's address from the environment, which an app doesn't have: ask for it too. */
+function askingAzureEndpoint(p: Provider): Provider {
+	const key = p.auth.apiKey!;
+	return { ...p, auth: { ...p.auth, apiKey: { ...key, login: async (i) => {
+		const c = await key.login!(i);
+		const url = (await i.prompt({ type: "text", message: "Enter Azure OpenAI endpoint", placeholder: "https://my-resource.openai.azure.com" })).trim();
+		if (!URL.canParse(url)) throw new Error(`Not a valid address: ${url || "(empty)"}`);
+		return { ...c, env: { ...c.env, AZURE_OPENAI_BASE_URL: url } };
+	} } } };
+}
+
 /**
- * Providers whose OAuth sign-in is offered. Each flow must be tried in the WebView (callback server
- * shim, Chrome hand-off) and the provider must allow a subscription to be used from this app;
- * the others offer their API key only. ChatGPT: browser + loopback callback. xAI (SuperGrok or
- * X Premium): a device code the user approves at x.ai, so no callback server is involved.
+ * Providers whose account sign-in Pi has but other apps may not offer: Anthropic allows Claude accounts in its own
+ * apps only (code.claude.com/docs/en/legal-and-compliance). Their API keys are offered.
  */
-const OAUTH_PROVIDERS = new Set(["openai", "xai"]);
+const KEY_ONLY = new Set(["anthropic"]);
+
+/** Choices in Pi's questions that need files or tools of a computer (AWS profiles, gcloud): not offered on a phone. */
+const NEEDS_COMPUTER = new Set(["aws-profile", "credential-chain", "adc", "service-account"]);
+
+/**
+ * Pi's model calls, over plain HTTP streaming: the Codex API would first try a WebSocket with its own headers, which a
+ * WebView can't open. Only that API reads `transport`.
+ */
+const streamSimple: typeof models.streamSimple = (model, context, options) => models.streamSimple(model, context, { ...options, transport: "sse" });
+const completeSimple: typeof models.completeSimple = (model, context, options) => models.completeSimple(model, context, { ...options, transport: "sse" });
 
 // ---- custom providers -------------------------------------------------------------------------------
 // The user's own OpenAI-compatible endpoints (vLLM, Ollama, relays…), defined in the app and sent here
@@ -131,7 +143,8 @@ interface CustomProviderConfig {
 const DEFAULT_CONTEXT = 128_000;
 
 /** Aggregators list other vendors' models under their own terms (prices, limits): a vendor's own entry wins. */
-const AGGREGATORS = new Set(["openrouter", "opencode", "opencode-go"]);
+const AGGREGATORS = new Set(["openrouter", "opencode", "opencode-go", "amazon-bedrock", "azure", "baseten", "cerebras", "cloudflare-ai-gateway",
+	"cloudflare-workers-ai", "fireworks", "github-copilot", "google-vertex", "groq", "huggingface", "nvidia", "radius", "together", "vercel-ai-gateway"]);
 
 /**
  * A model id as relays tend to vary it: lowercase, no vendor prefix ("anthropic/…"), no ":free"-style tag,
@@ -258,30 +271,52 @@ const prompts = new Map<string, { resolve: (v: string) => void; reject: (e: unkn
 // ---- auth -------------------------------------------------------------------------------------------
 
 async function status() {
-	const infos = await credentials.list();
-	const providers = models.getProviders().map((p) => ({
-		id: p.id,
-		name: p.name,
-		// The sign-in choices are Pi's own: its api-key method and its OAuth (subscription) method.
-		methods: [
-			p.auth.oauth && OAUTH_PROVIDERS.has(p.id) && { type: "oauth", name: p.auth.oauth.name, label: p.auth.oauth.loginLabel, subscription: !!p.auth.oauth.isSubscription },
-			p.auth.apiKey && { type: "api_key", name: p.auth.apiKey.name },
-		].filter(Boolean),
-		credential: infos.find((i) => i.providerId === p.id)?.type ?? null,
-		custom: customIds.has(p.id),
-		models: modelsFor(p.id, infos.find((i) => i.providerId === p.id)?.type),
-	}));
+	const providers = [];
+	for (const p of models.getProviders()) {
+		const custom = customIds.has(p.id);
+		// Pi has providers without chat models (classifiers only).
+		if (!custom && models.getModels(p.id).length === 0) continue;
+		const credential = await credentials.read(p.id);
+		providers.push({
+			id: p.id,
+			name: p.name,
+			// The sign-in choices are Pi's own: its OAuth (account) method and its api-key method.
+			methods: [
+				p.auth.oauth && !KEY_ONLY.has(p.id) && { type: "oauth", name: p.auth.oauth.name, label: p.auth.oauth.loginLabel, subscription: !!p.auth.oauth.isSubscription },
+				p.auth.apiKey?.login && { type: "api_key", name: p.auth.apiKey.name },
+			].filter(Boolean),
+			credential: credential?.type ?? null,
+			custom,
+			// Only of the ones in use: all of Pi's catalog is over 1,500 models.
+			models: credential || custom ? modelsFor(p.id, credential) : [],
+		});
+	}
 	bridge({ type: "status", providers });
+}
+
+/** Ask the signed-in gateways that list each account's own models (Pi's refreshModels, e.g. Radius) for them, then report. */
+async function refreshCatalogs(only?: string) {
+	const ids = [];
+	for (const p of models.getProviders()) if (p.refreshModels && (!only || p.id === only) && (await credentials.read(p.id))) ids.push(p.id);
+	if (!ids.length) return;
+	const { errors } = await models.refresh({ providers: ids });
+	// Not fatal: Pi's built-in list stays.
+	for (const [id, e] of errors) console.warn(`${id}: could not refresh its models: ${e.message}`);
+	await status();
 }
 
 const SUBSCRIPTION_IDS = new Set(Object.values(OPENAI_CODEX_MODELS).map((m: any) => m.id));
 
-/** The chat models Pi knows for a provider, with the thinking levels Pi says each one supports. */
-function modelsFor(providerId: string, credential?: string) {
-	return models
-		.getModels(providerId)
-		// A ChatGPT sign-in only reaches the models OpenAI offers to ChatGPT accounts.
-		.filter((m) => !(providerId === "openai" && credential === "oauth") || SUBSCRIPTION_IDS.has(m.id))
+/** The chat models this sign-in reaches: Pi's own filter (e.g. what a Copilot account has), and OpenAI's for ChatGPT sign-ins. */
+function reachable(providerId: string, credential?: Credential) {
+	const all = models.getModels(providerId);
+	const ms = models.getProvider(providerId)?.filterModels?.(all, credential) ?? all;
+	return providerId === "openai" && credential?.type === "oauth" ? ms.filter((m) => SUBSCRIPTION_IDS.has(m.id)) : ms;
+}
+
+/** The chat models of a provider, with the thinking levels Pi says each one supports. */
+function modelsFor(providerId: string, credential?: Credential) {
+	return reachable(providerId, credential)
 		.map((m) => ({
 			id: m.id,
 			name: m.name,
@@ -294,8 +329,11 @@ function modelsFor(providerId: string, credential?: string) {
 const interaction = (signal: AbortSignal): AuthInteraction => ({
 	signal,
 	notify: (event) => bridge({ type: "auth_event", event }),
-	prompt: (p: AuthPrompt) =>
+	prompt: (asked: AuthPrompt) =>
 		new Promise<string>((resolve, reject) => {
+			const p = asked.type === "select" ? { ...asked, options: asked.options.filter((o) => !NEEDS_COMPUTER.has(o.id)) } : asked;
+			// One choice left is no question.
+			if (p.type === "select" && p.options.length === 1) return resolve(p.options[0].id);
 			const id = `p${++promptSeq}`;
 			prompts.set(id, { resolve, reject });
 			const { signal: promptSignal, ...shown } = p;
@@ -311,18 +349,21 @@ const interaction = (signal: AbortSignal): AuthInteraction => ({
 });
 
 async function startLogin(provider: string, type: "oauth" | "api_key") {
-	if (type === "oauth" && !OAUTH_PROVIDERS.has(provider)) throw new Error(`OAuth sign-in to ${provider} is not offered here`);
+	if (type === "oauth" && KEY_ONLY.has(provider)) throw new Error(`Account sign-in to ${provider} is not offered here`);
 	login?.abort();
 	const controller = new AbortController();
 	login = controller;
 	try {
 		const c = await models.login(provider, type, interaction(controller.signal), { getDeviceId: () => deviceId, agentName });
+		// First the provider's models: the app picks one as soon as the sign-in is done.
+		await status();
 		bridge({ type: "login_done", provider, credential: c.type });
+		void refreshCatalogs(provider);
 	} catch (e: any) {
 		bridge({ type: "login_failed", provider, message: controller.signal.aborted ? "cancelled" : String(e?.message ?? e) });
+		await status();
 	} finally {
 		if (login === controller) login = undefined;
-		await status();
 	}
 }
 
@@ -487,7 +528,7 @@ async function configure(cfg: Config) {
 		// A long run stays inside the context window, without waiting for a provider to refuse it.
 		prepareNextTurnWithContext: compactBetweenTurns(session),
 		// Pi resolves auth per request from the credential store (api key, or ChatGPT token refreshed as needed).
-		streamFn: models.streamSimple.bind(models),
+		streamFn: streamSimple,
 	});
 	session.agent.subscribe((e) => forward(cfg.session, e));
 	sessions.set(cfg.session, session);
@@ -581,7 +622,7 @@ async function compactSession(s: Session, dropFailed = false, midRun = dropFaile
 	const before = s.agent.state.messages;
 	const messages = dropFailed ? before.slice(0, -1) : before;
 	// After a failed reply the task under way is kept word for word; before a new task all may be summarised.
-	const after = await compact(messages, s.agent.state.model, models.completeSimple.bind(models), midRun).catch((e) => {
+	const after = await compact(messages, s.agent.state.model, completeSimple, midRun).catch((e) => {
 		console.warn(`compaction failed for ${s.id}: ${e}`);
 		return null;
 	});
@@ -669,27 +710,35 @@ const arg = (json: string) => JSON.parse(json);
 // Another AI core (DeepSeek Harness) uses the providers set up here, through the app's key proxy: it gets
 // them as routes, and the proxy asks for a provider's current key (a sign-in's token, refreshed by Pi) per request.
 
+/**
+ * OpenAI Codex for another core: its endpoint speaks the Responses format, so it is a Responses route. (The other core's
+ * own Codex adapter reads the account from the token, which the key proxy hides; here the proxy adds the account.)
+ */
+const CODEX = "openai-codex";
+const CODEX_RESPONSES = "https://chatgpt.com/backend-api/codex";
+
+/** The formats another core's routes speak, with one fixed address and one key; providers needing more are Pi's only. */
+const ROUTE_APIS = new Set(["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai", "mistral-conversations"]);
+
 /** The providers usable now (signed in, or custom with a key), each with its models, as routes for another core. */
 async function coreRoutes() {
-	const infos = await credentials.list();
 	const routes = [];
 	for (const p of models.getProviders()) {
-		const credential = infos.find((i) => i.providerId === p.id)?.type;
+		const credential = await credentials.read(p.id);
 		if (!credential) continue;
-		const ms = models
-			.getModels(p.id)
-			// A ChatGPT sign-in only reaches the models OpenAI offers to ChatGPT accounts (as in status()).
-			.filter((m) => !(p.id === "openai" && credential === "oauth") || SUBSCRIPTION_IDS.has(m.id));
+		// (A "{…}" address is filled in by Pi's own adapter, e.g. Cloudflare's account.)
+		const ms = reachable(p.id, credential).filter((m) => p.id === CODEX || customIds.has(p.id) || (ROUTE_APIS.has(m.api) && m.baseUrl && !m.baseUrl.includes("{")));
 		if (ms.length === 0) continue;
 		const custom = customIds.has(p.id);
+		const codex = p.id === CODEX;
 		// One route per format (another core's route speaks one): the first keeps the provider's id, the others are
 		// "<id>--<api>" (see routeOf).
 		const apis = [...new Set(ms.map((m: any) => m.api))];
 		for (const api of apis) routes.push({
 			id: api === apis[0] ? p.id : `${p.id}--${api}`,
 			name: p.name,
-			api,
-			baseUrl: ms.find((m: any) => m.api === api)?.baseUrl ?? null,
+			api: codex ? "openai-responses" : api,
+			baseUrl: codex ? CODEX_RESPONSES : (ms.find((m: any) => m.api === api)?.baseUrl ?? null),
 			models: ms.filter((m: any) => m.api === api).map((m: any) => ({
 				id: m.id,
 				name: m.name,
@@ -700,7 +749,7 @@ async function coreRoutes() {
 				// core too, and its other formats' compat is Pi's own vocabulary, which the other core may not take.
 				...(custom && m.compat && api === "openai-completions" ? { compat: m.compat } : {}),
 				// And whether it thinks, with each level's spelling: the other core has no catalog entry to know it from.
-				...(custom ? { reasoningEfforts: reasoningEfforts(m) } : {}),
+				...(custom || codex ? { reasoningEfforts: reasoningEfforts(m) } : {}),
 			})),
 		});
 	}
@@ -731,11 +780,15 @@ async function providerAuth(route: string) {
 	if (!p) return null;
 	const r = await models.getAuth(id);
 	if (!r) return null;
+	if (id === CODEX) {
+		const c: any = await credentials.read(id);
+		return { apiKey: r.auth.apiKey ?? null, headers: { "chatgpt-account-id": c?.accountId ?? "", originator: "pi", "OpenAI-Beta": "responses=experimental" }, baseUrl: CODEX_RESPONSES };
+	}
 	const ms = models.getModels(id);
 	return {
 		apiKey: r.auth.apiKey ?? null,
 		headers: r.auth.headers ?? {},
-		baseUrl: (api ? ms.find((m) => m.api === api)?.baseUrl : undefined) ?? r.auth.baseUrl ?? p.baseUrl ?? ms[0]?.baseUrl ?? null,
+		baseUrl: r.auth.baseUrl ?? (api ? ms.find((m) => m.api === api)?.baseUrl : undefined) ?? p.baseUrl ?? ms[0]?.baseUrl ?? null,
 	};
 }
 
@@ -769,6 +822,7 @@ const queries: Record<string, (a: any) => Promise<unknown>> = {
 			// Before the first status, so a custom provider in use is still there when Kotlin picks one.
 			await setCustomProviders(a.customProviders ?? []);
 			await status();
+			void refreshCatalogs();
 		}),
 	status: () => guard("status", status),
 	/** Synchronous, for evaluateJavascript's result: Pi's catalog entries for these model ids (see lookupModels). */

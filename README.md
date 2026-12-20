@@ -50,7 +50,7 @@ assistant.
 
 ## Quick start
 
-1. Open WeiAssist and connect an AI provider: sign in with ChatGPT, SuperGrok or X Premium, or paste an API key.
+1. Open WeiAssist and connect an AI provider: sign in with an account (ChatGPT directly or through Codex, SuperGrok or X Premium, GitHub Copilot, OpenRouter and others) or paste an API key.
    Or, with the Gateway app on and signed in, tap **Use Gateway**.
 2. Start a conversation and ask something.
 3. Optional, under **Settings**:
@@ -158,7 +158,7 @@ It understands voice messages too, if you run the voice server on your own Apple
 
 ![Four WeiAssist screens: a DeepSeek Harness session with three subagents researching in parallel; its answer once they are done, one comparison table; Settings with the AI engine choice, Pi or DeepSeek Harness; and a Go web service it wrote, tested and left running in tmux](docs/images/showcase.png)
 
-- **Many providers:** OpenAI, Anthropic, Google, DeepSeek, OpenRouter, xAI, Moonshot, Mistral, OpenCode, and any
+- **Many providers:** every provider Pi has with chat models (OpenAI, Anthropic, Google, DeepSeek, OpenRouter, Amazon Bedrock, Azure and over 30 more), and any
   OpenAI-compatible server (Ollama, vLLM, LM Studio…).
 - **An AI gateway on the phone:** with the Gateway app, your subscriptions and keys serve every engine, your other
   apps and your network through one API ([more](#ai-gateway-magpie)).

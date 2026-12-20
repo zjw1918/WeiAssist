@@ -26,6 +26,7 @@ object AgentReducer {
      */
     val DEFAULT_MODELS = mapOf(
         "openai" to "gpt-6.1-terra",
+        "openai-codex" to "gpt-6.1-terra",
         "deepseek" to "deepseek-flash",
         "opencode" to "claude-sonnet-5-5",
         "opencode-go" to "kimi-k3",
@@ -36,6 +37,37 @@ object AgentReducer {
         "moonshotai" to "kimi-k3",
         "moonshotai-cn" to "kimi-k3",
         "mistral" to "mistral-medium-latest",
+        // The rest: the model Pi's own CLI starts with, or where that can't see images or costs a lot, another of theirs.
+        "amazon-bedrock" to "global.anthropic.claude-sonnet-5-5",
+        "ant-ling" to "Ling-3.2-flash",
+        "azure" to "gpt-6.1-terra",
+        "baseten" to "zai-org/GLM-5.3",
+        "cerebras" to "qwen-3.8-27b",
+        "cloudflare-ai-gateway" to "claude-sonnet-5-5",
+        "cloudflare-workers-ai" to "@cf/qwen/qwen3.8-27b",
+        "fireworks" to "accounts/fireworks/models/kimi-k3",
+        "github-copilot" to "gpt-6.1-terra",
+        "google-vertex" to "gemini-4-argon",
+        "groq" to "qwen/qwen3.8-27b",
+        "huggingface" to "moonshotai/Kimi-K2.7-Code",
+        "kimi-coding" to "kimi-for-coding",
+        "meta" to "muse-spark-1.3",
+        "minimax" to "MiniMax-M3",
+        "minimax-cn" to "MiniMax-M3",
+        "nvidia" to "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "qwen-token-plan" to "qwen3.8-max",
+        "qwen-token-plan-cn" to "qwen3.8-max",
+        "qwen-token-plan-individual" to "qwen3.8-max",
+        "qwen-token-plan-individual-cn" to "qwen3.8-max",
+        "radius" to "deepseek-v4.1-flash",
+        "together" to "moonshotai/Kimi-K3",
+        "vercel-ai-gateway" to "anthropic/claude-sonnet-5.5",
+        "xiaomi" to "mimo-v2.6-pro",
+        "xiaomi-token-plan-ams" to "mimo-v2.6-pro",
+        "xiaomi-token-plan-cn" to "mimo-v2.6-pro",
+        "xiaomi-token-plan-sgp" to "mimo-v2.6-pro",
+        "zai" to "glm-5.3-flash",
+        "zai-coding-cn" to "glm-5.3-flash",
     )
     /** Pi's ThinkingLevel values, lowest to highest. */
     val LEVEL_ORDER = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -47,8 +79,14 @@ object AgentReducer {
         "auth_event" -> {
             val e = m.getJSONObject("event")
             when (e.optString("type")) {
-                "auth_url" -> e.getString("url").let { url -> Result(s.withSignIn { copy(authUrl = url) }, Effect.OpenBrowser(url)) }
-                "progress", "info" -> Result(s.withSignIn { copy(progress = e.optString("message")) })
+                // What Pi reported while preparing the page (its callback address) is over.
+                "auth_url" -> e.getString("url").let { url -> Result(s.withSignIn { copy(authUrl = url, progress = null) }, Effect.OpenBrowser(url)) }
+                "progress" -> Result(s.withSignIn { copy(progress = e.optString("message")) })
+                "info" -> {
+                    val links = e.optJSONArray("links")?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
+                        .map { l -> l.getString("url").let { l.optString("label").ifEmpty { it } to it } }
+                    Result(s.withSignIn { copy(info = SignInInfo(e.optString("message"), links)) })
+                }
                 // Not opened right away: the user sees the code first, then opens the page (see DeviceCodeSignIn).
                 "device_code" -> Result(s.withSignIn { copy(authUrl = e.getString("verificationUri"), userCode = e.getString("userCode")) })
                 else -> Result(s)
@@ -56,7 +94,9 @@ object AgentReducer {
         }
         "auth_prompt" -> {
             val p = m.getJSONObject("prompt")
-            val prompt = PendingPrompt(m.getString("id"), p.getString("type"), p.optString("message"), p.optString("placeholder").ifEmpty { null })
+            val prompt = PendingPrompt(m.getString("id"), p.getString("type"), p.optString("message"), p.optString("placeholder").ifEmpty { null },
+                p.optJSONArray("options")?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty()
+                    .map { PromptOption(it.getString("id"), it.getString("label"), it.optString("description").ifEmpty { null }) })
             Result(s.withSignIn { copy(prompt = prompt) })
         }
         "auth_prompt_closed" -> Result(s.withSignIn { if (prompt?.id == m.getString("id")) copy(prompt = null) else this })

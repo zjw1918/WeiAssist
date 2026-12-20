@@ -7,6 +7,19 @@ const outArg = process.argv.indexOf("--out");
 const out = outArg > 0 ? `${process.argv[outArg + 1]}/pi` : "../core-pi/build/generated/pi-assets/manual/pi";
 const pi = JSON.parse(readFileSync("node_modules/@earendil-works/pi-agent-core/package.json", "utf8")).version;
 mkdirSync(out, { recursive: true });
+// Pi's Codex browser sign-in loads randomBytes only when it sees Node. Here node:crypto is our shim, so load it always.
+// A Pi that words this differently fails the build, rather than the sign-in on the phone.
+const codexCrypto = {
+	name: "codex-crypto",
+	setup(b) {
+		b.onLoad({ filter: /pi-ai[\\/]dist[\\/]auth[\\/]oauth[\\/]openai-codex\.js$/ }, ({ path }) => {
+			const source = readFileSync(path, "utf8");
+			const guarded = /let _randomBytes = null;\s*if \(typeof process[^{]*\{\s*import\("node:crypto"\)\.then\(\(m\) => \{\s*_randomBytes = m\.randomBytes;\s*\}\);\s*\}/;
+			if (!guarded.test(source)) throw new Error("Pi's openai-codex.js loads node:crypto differently now: update codexCrypto in build.mjs");
+			return { contents: source.replace(guarded, 'import { randomBytes as _randomBytes } from "node:crypto";'), loader: "js" };
+		});
+	},
+};
 const result = await build({
 	entryPoints: ["src/host.ts"],
 	bundle: true,
@@ -17,9 +30,11 @@ const result = await build({
 	sourcemap: false,
 	legalComments: "linked",
 	metafile: true,
+	plugins: [codexCrypto],
 	// Pi's OAuth flows import node:http (callback server) and node:crypto (randomBytes); see src/shims.
 	// standardwebhooks: only for the Anthropic SDK's webhook verification, which the app never does.
-	alias: { "node:http": "./src/shims/http.ts", "node:crypto": "./src/shims/crypto.ts", standardwebhooks: "./src/shims/standardwebhooks.ts" },
+	// The last four: Node-only parts of the Bedrock adapter (see src/shims/node-only.ts).
+	alias: { ...Object.fromEntries(["@smithy/node-http-handler", "@aws-sdk/credential-provider-node", "http-proxy-agent", "https-proxy-agent"].map((n) => [n, "./src/shims/node-only.ts"])), "node:http": "./src/shims/http.ts", "node:crypto": "./src/shims/crypto.ts", standardwebhooks: "./src/shims/standardwebhooks.ts" },
 	define: { __PI_VERSION__: JSON.stringify(pi) },
 	outfile: `${out}/host.js`,
 });

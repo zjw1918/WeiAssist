@@ -10,6 +10,7 @@ class SignInRequestTest {
     @Test fun `only a Responses request to OpenAI with a sign-in token is a sign-in's`() {
         assertTrue(SignInRequest.applies("https://api.openai.com/v1", "eyJhbGci", "/responses"))
         assertTrue(SignInRequest.applies("https://api.openai.com/v1/", "eyJhbGci", "/responses?x=1"))
+        assertTrue(SignInRequest.applies("https://chatgpt.com/backend-api/codex", "eyJhbGci", "/responses"))
         assertFalse(SignInRequest.applies("https://api.openai.com/v1", "sk-proj-1", "/responses"))
         assertFalse(SignInRequest.applies("https://api.deepseek.com", "eyJhbGci", "/responses"))
         assertFalse(SignInRequest.applies("https://api.openai.com/v1", "eyJhbGci", "/models"))

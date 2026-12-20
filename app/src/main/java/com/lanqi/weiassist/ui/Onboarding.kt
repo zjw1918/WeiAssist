@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -37,35 +36,34 @@ import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.AuthMethod
 import com.lanqi.weiassist.agent.PendingPrompt
 import com.lanqi.weiassist.agent.ProviderInfo
+import com.lanqi.weiassist.agent.SignInState
 
-/** Step 1: pick how to connect. The cards are Pi's own auth methods, for every provider Pi offers here. */
+/** Step 1: pick how to connect ([ConnectPicker], at [step]); the greeting only on its first step. */
 @Composable
-fun WelcomeScreen(providers: List<ProviderInfo>, piVersion: String?, error: String?, onPick: (String, AuthMethod) -> Unit, onCustom: () -> Unit, onGateway: (suspend () -> String?)? = null) {
+fun WelcomeScreen(
+    providers: List<ProviderInfo>, piVersion: String?, error: String?, step: String, onStep: (String) -> Unit,
+    onPick: (String, AuthMethod) -> Unit, onCustom: () -> Unit, onGateway: suspend () -> String?,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(R.string.welcome_body, piVersion.orEmpty()),
-            style = MaterialTheme.typography.bodyLarge)
+        if (step == CONNECT_START) {
+            Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.welcome_body, piVersion.orEmpty()), style = MaterialTheme.typography.bodyLarge)
+        }
         if (providers.isEmpty()) {
             CircularProgressIndicator()
             return@Column
         }
-        providers.forEach { p ->
-            // Subscription first: most people already pay for ChatGPT and have no API account.
-            p.methods.sortedByDescending { it.subscription }.forEach { m ->
-                val (title, body) = methodText(p, m)
-                MethodCard(title, body, note = m.label ?: m.name, primary = m.subscription, onClick = { onPick(p.id, m) })
+        error?.let { Text(stringResource(R.string.last_error, it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        ConnectPicker(providers, step, onStep, onPick, onCustom) {
+            // Gateway installed and serving: use its providers instead of signing in here.
+            if (rememberGatewayStatus() == GatewayStatus.Serving) {
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                var problem by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+                GroupDivider()
+                GroupRow(title = stringResource(R.string.welcome_gateway), description = problem ?: stringResource(R.string.connect_gateway_desc),
+                    onClick = { scope.launch { problem = onGateway() } }, trailing = { Chevron() })
             }
         }
-        // The user's own OpenAI-compatible server (CustomProviderScreen).
-        MethodCard(stringResource(R.string.custom_add_title), stringResource(R.string.custom_add_row), note = null, primary = false, onClick = onCustom)
-        // Gateway installed and serving: use its providers instead of signing in here.
-        if (onGateway != null && rememberGatewayStatus() == GatewayStatus.Serving) {
-            val scope = androidx.compose.runtime.rememberCoroutineScope()
-            var problem by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-            MethodCard(stringResource(R.string.welcome_gateway), problem ?: stringResource(R.string.source_gateway_desc), note = null, primary = false,
-                onClick = { scope.launch { problem = onGateway() } })
-        }
-        error?.let { Text(stringResource(R.string.last_error, it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -77,18 +75,17 @@ fun WelcomeScreen(providers: List<ProviderInfo>, piVersion: String?, error: Stri
 private data class ProviderGuide(
     val keysPage: String,
     val keyPrefix: String? = null,
-    val cardTitle: Int? = null, val cardBody: Int? = null,
     val keyTitle: Int? = null, val keySteps: List<Int>? = null,
 )
 
 private val GUIDES = mapOf(
     "openai" to ProviderGuide("https://platform.openai.com/api-keys", "sk-",
-        R.string.method_key_title, R.string.method_key_body, R.string.key_title, listOf(R.string.key_step1, R.string.key_step2)),
+        R.string.key_title, listOf(R.string.key_step1, R.string.key_step2)),
     "deepseek" to ProviderGuide("https://platform.deepseek.com/api_keys", "sk-",
-        R.string.method_deepseek_title, R.string.method_deepseek_body, R.string.key_title_deepseek, listOf(R.string.key_deepseek_step1, R.string.key_deepseek_step2)),
+        R.string.key_title_deepseek, listOf(R.string.key_deepseek_step1, R.string.key_deepseek_step2)),
     // Zen: pay per use. Go: a monthly subscription; both use an API key made at opencode.ai.
     "opencode" to ProviderGuide("https://opencode.ai/auth"),
-    "opencode-go" to ProviderGuide("https://opencode.ai/auth", cardBody = R.string.method_opencode_go_body),
+    "opencode-go" to ProviderGuide("https://opencode.ai/auth"),
     "anthropic" to ProviderGuide("https://console.anthropic.com/settings/keys", "sk-ant-"),
     "google" to ProviderGuide("https://aistudio.google.com/apikey", "AIza"),
     "openrouter" to ProviderGuide("https://openrouter.ai/settings/keys", "sk-or-"),
@@ -100,52 +97,94 @@ private val GUIDES = mapOf(
 
 private fun siteOf(url: String) = runCatching { java.net.URI(url).host }.getOrNull() ?: url
 
-/** What a sign-in method is called in this app, and what it involves. */
+/**
+ * Step 2: whatever Pi's sign-in asks or says next, for any provider (its AuthPrompt and AuthEvent types). The app adds
+ * only explanations: where API keys are made ([GUIDES]) and what happens in the browser.
+ */
 @Composable
-fun methodText(p: ProviderInfo, m: AuthMethod): Pair<String, String> {
-    val g = GUIDES[p.id]
-    return when {
-        // The OAuth sign-ins offered (Pi host's OAUTH_PROVIDERS); SubscriptionSignIn's text is about ChatGPT too.
-        p.id == "openai" && m.type == "oauth" -> stringResource(R.string.method_sub_title) to stringResource(R.string.method_sub_body)
-        p.id == "xai" && m.type == "oauth" -> stringResource(R.string.method_xai_title) to stringResource(R.string.method_xai_body)
-        m.type == "oauth" -> (m.label ?: m.name) to ""
-        else -> (g?.cardTitle?.let { stringResource(it) } ?: stringResource(R.string.method_key_generic_title, p.name)) to
-            (g?.cardBody?.let { stringResource(it) } ?: g?.let { stringResource(R.string.method_key_generic_body, siteOf(it.keysPage)) } ?: "")
+fun SignInScreen(provider: ProviderInfo?, method: AuthMethod, s: SignInState, onOpen: () -> Unit, onAnswer: (String) -> Unit, onCancel: () -> Unit) {
+    val uri = LocalUriHandler.current
+    val prompt = s.prompt
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // What Pi explains along the way (e.g. Amazon Bedrock), with its links.
+        s.info?.let { info ->
+            Text(info.message, style = MaterialTheme.typography.bodyMedium)
+            info.links.forEach { (label, url) -> TextButton(onClick = { uri.openUri(url) }) { Text(label) } }
+        }
+        when {
+            prompt?.type == "secret" -> key(prompt.id) { ApiKeySignIn(provider, prompt, onAnswer) }
+            prompt?.type == "select" -> SelectPrompt(provider, prompt, onAnswer)
+            prompt?.type == "text" -> key(prompt.id) { TextPrompt(provider, prompt, onAnswer) }
+            s.userCode != null -> DeviceCodeSignIn(provider, s.userCode!!, siteOf(s.authUrl.orEmpty()), s.progress, onOpen)
+            method.type == "oauth" && s.authUrl != null -> BrowserSignIn(provider, s.progress, prompt, onOpen, onAnswer)
+            else -> {
+                SignInTitle(provider)
+                Waiting(s.progress ?: stringResource(if (method.type == "oauth") R.string.preparing_page else R.string.signin_wait))
+            }
+        }
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
     }
 }
 
 @Composable
-private fun MethodCard(title: String, body: String, note: String?, primary: Boolean, onClick: () -> Unit) {
-    val colors = if (primary) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors()
-    Card(onClick = onClick, colors = colors, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodyMedium)
-            if (note != null) Text(stringResource(R.string.method_pi, note), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SignInTitle(provider: ProviderInfo?) =
+    Text(stringResource(R.string.device_title, provider?.name ?: "…"), style = MaterialTheme.typography.headlineSmall)
+
+@Composable
+private fun Waiting(text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    Text("  $text")
+}
+
+/** One of Pi's choices: its own words, except the two ways to sign in, which the app explains. */
+@Composable
+private fun SelectPrompt(provider: ProviderInfo?, prompt: PendingPrompt, onAnswer: (String) -> Unit) {
+    SignInTitle(provider)
+    Text(prompt.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Group {
+        prompt.options.forEachIndexed { i, o ->
+            if (i > 0) GroupDivider()
+            val known = when (o.id) {
+                "browser" -> R.string.flow_browser to R.string.flow_browser_desc
+                "device_code", "device-code" -> R.string.flow_code to R.string.flow_code_desc
+                else -> null
+            }
+            GroupRow(
+                title = known?.let { stringResource(it.first) } ?: o.label, description = known?.let { stringResource(it.second) } ?: o.description,
+                onClick = { onAnswer(o.id) }, trailing = { Chevron() },
+            )
         }
     }
 }
 
-/** Step 2a: ChatGPT subscription. Pi opened the sign-in page; we wait for Chrome to come back to 127.0.0.1:1455. */
+/** A plain question (an account id, an address). May be left empty: Pi's optional ones say so. */
 @Composable
-fun SubscriptionSignIn(
-    authUrl: String?, progress: String?, prompt: PendingPrompt?,
-    onReopen: () -> Unit, onPaste: (String) -> Unit, onCancel: () -> Unit,
-) {
+private fun TextPrompt(provider: ProviderInfo?, prompt: PendingPrompt, onAnswer: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    SignInTitle(provider)
+    Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(
+        text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        placeholder = prompt.placeholder?.let { { Text(it) } },
+    )
+    Button(onClick = { onAnswer(text.trim()) }) { Text(stringResource(R.string.signin_continue)) }
+}
+
+/** Pi opened the sign-in page; we wait for Chrome to come back to Pi's server on 127.0.0.1. */
+@Composable
+private fun BrowserSignIn(provider: ProviderInfo?, progress: String?, prompt: PendingPrompt?, onReopen: () -> Unit, onPaste: (String) -> Unit) {
     var showPaste by rememberSaveable { mutableStateOf(false) }
     var pasted by rememberSaveable { mutableStateOf("") }
+    val chatgpt = provider?.id == "openai" || provider?.id == "openai-codex"
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.sub_title), style = MaterialTheme.typography.headlineSmall)
+        if (chatgpt) Text(stringResource(R.string.sub_title), style = MaterialTheme.typography.headlineSmall) else SignInTitle(provider)
         Steps(listOf(
-            stringResource(R.string.sub_step1),
-            stringResource(R.string.sub_step2),
+            if (chatgpt) stringResource(R.string.sub_step1) else stringResource(R.string.sub_step1_generic, provider?.name ?: "…"),
+            stringResource(when (provider?.id) { "openai-codex" -> R.string.sub_step2_codex; "openai" -> R.string.sub_step2; else -> R.string.sub_step2_generic }),
             stringResource(R.string.sub_step3),
         ))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("  " + (progress ?: stringResource(if (authUrl == null) R.string.preparing_page else R.string.waiting_chrome)))
-        }
-        if (authUrl != null) OutlinedButton(onClick = onReopen) { Text(stringResource(R.string.reopen_page)) }
+        Waiting(progress ?: stringResource(R.string.waiting_chrome))
+        OutlinedButton(onClick = onReopen) { Text(stringResource(R.string.reopen_page)) }
         // Pi races its callback server against this manual step; it only appears while Pi is asking.
         if (prompt?.type == "manual_code") {
             TextButton(onClick = { showPaste = !showPaste }) { Text(stringResource(if (showPaste) R.string.collapse else R.string.chrome_no_return)) }
@@ -157,74 +196,58 @@ fun SubscriptionSignIn(
                 Button(onClick = { onPaste(pasted) }, enabled = pasted.isNotBlank()) { Text(stringResource(R.string.use_this_url)) }
             }
         }
-        TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
     }
 }
 
 /**
- * Step 2a, device-code flavor (xAI): Pi got a code from the provider and polls until the user approves it
- * on the provider's page. The page is opened by the user (the code is shown first, and copied on the way).
+ * Pi got a code from the provider and polls until the user approves it on the provider's page. The page is opened by
+ * the user (the code is shown first, and copied on the way).
  */
 @Composable
-fun DeviceCodeSignIn(providerName: String, userCode: String?, progress: String?, onOpen: () -> Unit, onCancel: () -> Unit) {
+private fun DeviceCodeSignIn(provider: ProviderInfo?, userCode: String, site: String, progress: String?, onOpen: () -> Unit) {
     val ctx = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.device_title, providerName), style = MaterialTheme.typography.headlineSmall)
-        Steps(listOf(
-            stringResource(R.string.device_step1),
-            stringResource(R.string.device_step2),
-            stringResource(R.string.device_step3),
-        ))
-        if (userCode == null) Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("  " + (progress ?: stringResource(R.string.preparing_page)))
-        } else {
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.device_code), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SelectionContainer {
-                        Text(userCode, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace)
-                    }
-                }
-            }
-            Button(onClick = { copyText(ctx, userCode); onOpen() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.device_open)) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("  " + (progress ?: stringResource(R.string.device_waiting)))
+    SignInTitle(provider)
+    Steps(listOf(
+        stringResource(R.string.device_step1, site),
+        stringResource(when (provider?.id) { "openai-codex" -> R.string.device_step2_codex; "xai" -> R.string.device_step2; else -> R.string.device_step2_generic }),
+        stringResource(R.string.device_step3),
+    ))
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.device_code), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionContainer {
+                Text(userCode, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace)
             }
         }
-        TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
     }
+    Button(onClick = { copyText(ctx, userCode); onOpen() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.device_open, site)) }
+    Waiting(progress ?: stringResource(R.string.device_waiting, site))
 }
 
-/** Step 2b: API key. Pi's api-key method asks for a "secret"; we answer it with what the user pastes. */
+/** Pi asks for a "secret" (an API key); the user pastes it. */
 @Composable
-fun ApiKeySignIn(provider: ProviderInfo?, prompt: PendingPrompt?, progress: String?, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+private fun ApiKeySignIn(provider: ProviderInfo?, prompt: PendingPrompt, onSubmit: (String) -> Unit) {
     var key by rememberSaveable { mutableStateOf("") }
     val uri = LocalUriHandler.current
     val name = provider?.name ?: "…"
     val g = GUIDES[provider?.id]
     val prefix = g?.keyPrefix
     val wrongPrefix = prefix != null && key.isNotBlank() && !key.trim().startsWith(prefix)
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(g?.keyTitle?.let { stringResource(it) } ?: stringResource(R.string.key_title_generic, name), style = MaterialTheme.typography.headlineSmall)
-        Steps(
-            (g?.keySteps?.map { stringResource(it) } ?: listOf(
-                stringResource(R.string.key_generic_step1, g?.let { siteOf(it.keysPage) } ?: name),
-                stringResource(R.string.key_generic_step2),
-            )) + stringResource(R.string.key_step3),
-        )
-        g?.let { OutlinedButton(onClick = { uri.openUri(it.keysPage) }) { Text(stringResource(R.string.open_keys_page)) } }
-        OutlinedTextField(
-            key, { key = it }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-            label = { Text(prompt?.message ?: "API key") }, placeholder = { Text((prefix ?: "") + "…") }, modifier = Modifier.fillMaxWidth(),
-            isError = wrongPrefix,
-            supportingText = if (wrongPrefix) { { Text(stringResource(R.string.key_prefix_hint, name, prefix!!)) } } else null,
-        )
-        Button(onClick = { onSubmit(key.trim()) }, enabled = prompt != null && key.isNotBlank() && !wrongPrefix) { Text(stringResource(R.string.connect)) }
-        progress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
-    }
+    Text(g?.keyTitle?.let { stringResource(it) } ?: stringResource(R.string.key_title_generic, name), style = MaterialTheme.typography.headlineSmall)
+    Steps(
+        (g?.keySteps?.map { stringResource(it) } ?: listOf(
+            stringResource(R.string.key_generic_step1, g?.let { siteOf(it.keysPage) } ?: name),
+            stringResource(R.string.key_generic_step2),
+        )) + stringResource(R.string.key_step3),
+    )
+    g?.let { OutlinedButton(onClick = { uri.openUri(it.keysPage) }) { Text(stringResource(R.string.open_keys_page)) } }
+    OutlinedTextField(
+        key, { key = it }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        label = { Text(prompt.message) }, placeholder = { Text((prefix ?: "") + "…") }, modifier = Modifier.fillMaxWidth(),
+        isError = wrongPrefix,
+        supportingText = if (wrongPrefix) { { Text(stringResource(R.string.key_prefix_hint, name, prefix!!)) } } else null,
+    )
+    Button(onClick = { onSubmit(key.trim()) }, enabled = key.isNotBlank() && !wrongPrefix) { Text(stringResource(R.string.connect)) }
 }
 
 @Composable

@@ -42,7 +42,7 @@ import com.lanqi.weiassist.agent.ProviderSource
 fun ProvidersTab(vm: AppViewModel, s: AgentState) {
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
-    // A provider not signed in with several sign-in methods: which one (asked in a dialog).
+    // Connecting a provider: the step it is at (ConnectPicker), or null.
     var connecting by rememberSaveable { mutableStateOf<String?>(null) }
     // The custom-provider form: "" = adding one, else the id being edited.
     var customForm by rememberSaveable { mutableStateOf<String?>(null) }
@@ -52,6 +52,12 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
         // Home's scaffold leaves the insets to each tab (contentWindowInsets = 0): keep clear of the status bar.
         Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp)) {
             CustomProviderScreen(vm, customs.firstOrNull { it.id == id }) { customForm = null }
+        }
+        return
+    }
+    connecting?.let { step ->
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            ConnectPicker(s.providers, step, { connecting = it }, vm::signIn, onCustom = { connecting = null; customForm = "" }, onClose = { connecting = null })
         }
         return
     }
@@ -77,10 +83,10 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
             } else {
             SectionHeader(stringResource(R.string.section_provider))
             Group {
-                s.providers.forEachIndexed { i, p ->
-                    if (i > 0) GroupDivider()
+                // Only the ones set up; the rest are behind "Connect a provider".
+                s.providers.filter { it.credential != null || it.custom }.forEach { p ->
                     val how = when (p.credential) {
-                        "oauth" -> stringResource(if (p.id == "xai") R.string.auth_subscription_xai else R.string.auth_subscription)
+                        "oauth" -> stringResource(subscriptionName(p.id) ?: R.string.auth_account)
                         "api_key" -> stringResource(R.string.auth_api_key)
                         else -> null
                     }
@@ -95,9 +101,7 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                         onClick = when {
                             active -> null
                             how != null -> { { vm.selectProvider(p.id) } }
-                            p.custom -> { { customForm = p.id } }
-                            p.methods.size == 1 -> { { vm.signIn(p.id, p.methods.first()) } }
-                            else -> { { connecting = p.id } }
+                            else -> { { customForm = p.id } }
                         },
                         trailing = {
                             if (p.custom) IconButton(onClick = { customForm = p.id }) {
@@ -108,11 +112,11 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                             }
                         },
                     )
+                    GroupDivider()
                 }
-                GroupDivider()
                 GroupRow(
-                    title = stringResource(R.string.custom_add_title), icon = R.drawable.ic_add,
-                    description = stringResource(R.string.custom_add_row), onClick = { customForm = "" },
+                    title = stringResource(R.string.connect_title), icon = R.drawable.ic_add,
+                    onClick = { connecting = CONNECT_START }, trailing = { Chevron() },
                 )
                 GroupDivider()
                 GroupRow(
@@ -131,7 +135,7 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                 Column(Modifier.padding(GroupContentPadding)) {
                     ModelPicker(
                         models = provider?.models.orEmpty(), selected = s.model, thinkingLevel = s.thinkingLevel,
-                        onModel = vm::selectModel, onThinking = vm::selectThinking, subscription = provider?.id == "openai" && provider.credential == "oauth",
+                        onModel = vm::selectModel, onThinking = vm::selectThinking, subscription = provider?.id in setOf("openai", "openai-codex") && provider?.credential == "oauth",
                     )
                 }
             }
@@ -140,21 +144,6 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp),
             )
         }
-    }
-    s.providers.firstOrNull { it.id == connecting }?.let { p ->
-        AlertDialog(
-            onDismissRequest = { connecting = null },
-            title = { Text(stringResource(R.string.connect_provider, p.name)) },
-            text = {
-                Column {
-                    p.methods.sortedByDescending { it.subscription }.forEach { m ->
-                        TextButton(onClick = { connecting = null; vm.signIn(p.id, m) }) { Text(methodText(p, m).first) }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { connecting = null }) { Text(stringResource(R.string.cancel)) } },
-        )
     }
     // Signing out deletes the saved credential, so ask first.
     if (confirmSignOut) AlertDialog(

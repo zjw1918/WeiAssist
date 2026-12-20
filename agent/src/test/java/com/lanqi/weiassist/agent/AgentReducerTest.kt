@@ -115,7 +115,8 @@ class AgentReducerTest {
     }
 
     @Test fun `auth url opens the browser and is remembered for reopening`() {
-        val r = reduce(base, msg("auth_event", "event" to JSONObject().put("type", "auth_url").put("url", "https://auth.openai.com/x")))
+        val r = reduce(base.copy(signIn = SignInState(progress = "Listening…")), msg("auth_event", "event" to JSONObject().put("type", "auth_url").put("url", "https://auth.openai.com/x")))
+        assertNull(r.state.signIn.progress)
         assertEquals(Effect.OpenBrowser("https://auth.openai.com/x"), r.effect)
         assertEquals("https://auth.openai.com/x", r.state.signIn.authUrl)
     }
@@ -133,6 +134,14 @@ class AgentReducerTest {
         assertEquals("manual_code", open.signIn.prompt!!.type)
         assertEquals(open, reduce(open, msg("auth_prompt_closed", "id" to "p2")).state)
         assertNull(reduce(open, msg("auth_prompt_closed", "id" to "p1")).state.signIn.prompt)
+    }
+
+    @Test fun `a choice Pi asks for keeps its options, and what Pi explains keeps its links`() {
+        val options = org.json.JSONArray().put(JSONObject().put("id", "browser").put("label", "In the browser")).put(JSONObject().put("id", "device_code").put("label", "Code").put("description", "d"))
+        val p = reduce(base, msg("auth_prompt", "id" to "p1", "prompt" to JSONObject().put("type", "select").put("message", "How?").put("options", options))).state.signIn.prompt!!
+        assertEquals(listOf(PromptOption("browser", "In the browser", null), PromptOption("device_code", "Code", "d")), p.options)
+        val info = JSONObject().put("type", "info").put("message", "m").put("links", org.json.JSONArray().put(JSONObject().put("url", "https://a.example")))
+        assertEquals(SignInInfo("m", listOf("https://a.example" to "https://a.example")), reduce(base, msg("auth_event", "event" to info)).state.signIn.info)
     }
 
     @Test fun `login done connects and asks for the hello`() {

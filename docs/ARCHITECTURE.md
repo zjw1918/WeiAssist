@@ -219,7 +219,8 @@ entry in the registry.
   out when it sees OpenAI's endpoint with a non-`sk-` key, which the proxy hides. So the proxy does it
   (`SignInRequest`): for a sign-in's Responses requests, the `configuration_update` items carrying the thinking
   level become the request's `reasoning.effort`, and `max_output_tokens`, `temperature` and the prompt-cache
-  retention options go.
+  retention options go. OpenAI Codex is a route in the Responses format too (`https://chatgpt.com/backend-api/codex`),
+  with the same changes and the ChatGPT account id added per request.
 - **Attachments and thinking levels:** images in the user's message go into dsh's attachment store
   (`admitEncodedImages`) and the message refers to them. One dsh can't take (not PNG, JPEG, WebP or GIF, or refused)
   becomes a note. The app's thinking level becomes the nearest effort the session's model offers: the level itself,
@@ -382,7 +383,14 @@ what they mean). Like OpenClaw's and Hermes Agent's gateways, but on the phone a
 ## Why each piece exists
 
 - **Native fetch:** browsers enforce CORS, and providers' error responses (401, 429) carry no CORS headers. In a WebView every API error would surface as "Connection error". Node, Pi's home runtime, has no CORS either.
-- **Loopback server:** Pi's "Sign in with ChatGPT" (`openaiChatGPTOAuth`) listens on `127.0.0.1:1455` for the browser redirect. The `node:http` shim forwards that socket to Pi's own handler, which checks `state`.
+- **Providers and sign-in are Pi's:** `host.ts` registers Pi's whole list (`builtinProviders()`), and `SignInScreen` shows whatever Pi's sign-in asks or says (its `AuthPrompt` and `AuthEvent` types), so a provider new in Pi needs no code here. The app's own additions:
+  - providers without chat models are hidden;
+  - Anthropic is offered by API key only: its [terms](https://code.claude.com/docs/en/legal-and-compliance) don't let other apps offer Claude account sign-in (`KEY_ONLY`);
+  - choices that need a computer (AWS profiles, gcloud credentials) are left out (`NEEDS_COMPUTER`), so Bedrock and Vertex AI take an API key;
+  - Azure's endpoint is asked for, because Pi reads it from an environment variable;
+  - Bedrock's adapter is bundled with stand-ins for its Node-only packages (`shims/node-only.ts`);
+  - dsh gets only the providers with one fixed address and a format it speaks (`ROUTE_APIS`): Bedrock, Vertex AI, Azure, Cloudflare and Radius are Pi's only.
+- **Loopback server:** Pi's "Sign in with ChatGPT" (`openaiChatGPTOAuth`) listens on `127.0.0.1:1455` for the browser redirect. The `node:http` shim forwards that socket to Pi's own handler, which checks `state`. OpenAI Codex offers the same (on `localhost:1455`) or a device code; xAI uses a device code, which needs no server. Codex's browser flow looks for Node before loading `node:crypto`, so `build.mjs` points it at the shim.
 - **Credential store:** Pi's `CredentialStore` interface, mirrored to Kotlin after every write and encrypted with an Android Keystore key. OAuth refresh is Pi's.
 - **Foreground service:** a task must survive the user leaving or closing the app. While Pi works, `AgentService` is a started foreground service of type `specialUse`.
 - **Renderer recovery:** if the WebView renderer dies (OOM, killed), `PiEngine` boots a fresh Pi. Credentials survive, and a running task ends with a clear message.
