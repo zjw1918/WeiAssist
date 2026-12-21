@@ -97,6 +97,59 @@ class Termux(context: Context) {
     }
 
     /**
+     * Start Antigravity (the agy AI core, installed by [AgySetup]) in a tmux session of its own: its stdin and stdout
+     * are a connection to this app's loopback [port], opened with [secret] as the first line. One already running is
+     * replaced. It ends when the connection does. Returns why it couldn't start, or null.
+     */
+    suspend fun launchAgy(port: Int, secret: String): String? {
+        setupProblem()?.let { return it }
+        val script = """
+            d="${'$'}{HOME}/.weiassist-agy"; mkdir -p "${'$'}{d}/.tmux"
+            [ -x "${'$'}{HOME}/.local/bin/agy" ] && command -v tmux > /dev/null || { echo "${'$'}{1}"; exit 3; }
+            $STOP_AGY
+            export TMUX_TMPDIR="${'$'}{d}/.tmux"
+            # exec: agy keeps the shell's pid, which is how STOP_AGY finds it (and no other agy the user runs).
+            # fd 4 stays on the terminal: with none left open on it, tmux takes the window for ended and hangs agy up.
+            tmux new-session -d -s agy bash -c '
+              exec 4>&1 2> "${'$'}{HOME}/.weiassist-agy/agy.log"
+              echo ${'$'}${'$'} > "${'$'}{HOME}/.weiassist-agy/agy.pid"
+              cd "${'$'}{HOME}" || exit 1
+              exec 3<> "/dev/tcp/127.0.0.1/${'$'}{1}" || exit 1
+              printf "%s\n" "${'$'}{2}" >&3
+              export SHELL="${'$'}{PREFIX}/bin/bash"
+              unset TMUX TMUX_PANE TMUX_TMPDIR
+              exec "${'$'}{HOME}/.local/bin/agy" acp <&3 >&3 3>&-
+            ' agy "${'$'}{2}" "${'$'}{3}"
+            # One that dies at once (a build the phone can't run): say why instead of letting the app wait.
+            sleep 2
+            tmux has-session -t agy 2> /dev/null || { echo "Antigravity stopped at once:"; tail -15 "${'$'}{d}/agy.log"; exit 4; }
+        """.trimIndent()
+        watchForAppEnd()
+        val r = execute(arrayOf("-c", script, "bash", AgySetup.NOT_SET_UP, port.toString(), secret), 30) ?: return NO_ANSWER
+        if (r.getInt("err", RESULT_OK) != RESULT_OK) return "Termux could not start Antigravity: ${r.getString("errmsg").orEmpty()}"
+        val code = r.getInt("exitCode", -1)
+        if (code != 0) return r.getString("stdout").orEmpty().ifBlank { r.getString("stderr").orEmpty() }.ifBlank { "exit code $code" }
+        agyStarted = true
+        return null
+    }
+
+    /** Session [session]'s folder in Termux (made if needed), for a core that works there itself. */
+    suspend fun sessionFolder(session: String): String {
+        markUsed(session, true)
+        return folder("sessions/${safe(session)}")
+    }
+
+    /** ~/[path] (made if needed), as an absolute path. [path] is the app's own, never the user's or a model's. */
+    internal suspend fun folder(path: String): String {
+        setupProblem()?.let { throw IllegalStateException(it) }
+        val r = execute(arrayOf("-c", "mkdir -p \"\${HOME}/\${1}\"", "bash", path), 20) ?: throw IllegalStateException(NO_ANSWER)
+        check(r.getInt("err", RESULT_OK) == RESULT_OK && r.getInt("exitCode", -1) == 0) {
+            "Termux could not make the folder ~/$path: ${r.getString("errmsg").orEmpty()}${r.getString("stderr").orEmpty()}"
+        }
+        return "$HOME/$path"
+    }
+
+    /**
      * Run [command] with bash in session [session]'s folder, killed after [timeoutSec]. Returns what the model sees.
      * The session's tmux is its own (TMUX_TMPDIR in its folder), so its jobs can be found and stopped with it.
      */
@@ -264,12 +317,20 @@ class Termux(context: Context) {
         dshStarted = false
     }
 
+    @Volatile private var agyStarted = false
+
+    /** Likewise agy. */
+    suspend fun stopAgy() {
+        if (agyStarted && setupProblem() == null) execute(arrayOf("-c", STOP_AGY), 30)
+        agyStarted = false
+    }
+
     private val lifeline by lazy { AppLifeline(java.util.UUID.randomUUID().toString()) }
     private var watcherStartedAt = 0L
 
     /**
      * Have a watcher in Termux while this process lives: when the process ends, even by a force-stop (which is what
-     * swiping the app away is on some phones), it ends dsh and everything the sessions left running there.
+     * swiping the app away is on some phones), it ends dsh, agy and everything the sessions left running there.
      *
      * Being a running task, it also keeps Termux's service in the foreground (its "1 task" notification), without a
      * wake lock. Otherwise Termux becomes a cached background app once a command ends, and some phones (HyperOS) then
@@ -290,7 +351,7 @@ class Termux(context: Context) {
             # Nothing arrives; the read ends when the connection does. Where HyperOS destroyed a frozen app's connection this
             # end is never told: the job then ends at the app's next start, by the sweep there.
             read -r -u 3 _
-        """.trimIndent() + "\n" + STOP_DSH + "\n" + STOP_ALL
+        """.trimIndent() + "\n" + STOP_DSH + "\n" + STOP_AGY + "\n" + STOP_ALL
         // No result wanted: Termux holds the task, not this app.
         start(command(arrayOf("-c", script, "bash", lifeline.port.toString(), lifeline.token), "watcher"))
     }
@@ -689,6 +750,9 @@ class Termux(context: Context) {
          * survive it, so end its node, whose command line is exactly this (proot exits with it).
          */
         private const val STOP_DSH = """for p in /proc/[0-9]*; do [ "${'$'}(tr '\0' ' ' < "${'$'}{p}/cmdline" 2> /dev/null)" = "node ./node_modules/.bin/dsh --profile weiassist " ] && kill "${'$'}{p#/proc/}" 2> /dev/null; done; TMUX_TMPDIR="${'$'}{HOME}/.weiassist-dsh/.tmux" tmux kill-session -t dsh 2> /dev/null"""
+
+        /** Ends the agy this app started (its pid, if that still is an `agy acp`). */
+        private const val STOP_AGY = """p="${'$'}(cat "${'$'}{HOME}/.weiassist-agy/agy.pid" 2> /dev/null)"; [ -n "${'$'}{p}" ] && tr '\0' ' ' < "/proc/${'$'}{p}/cmdline" 2> /dev/null | grep -q '/agy acp ' && kill "${'$'}{p}" 2> /dev/null; rm -f "${'$'}{HOME}/.weiassist-agy/agy.pid""""
 
         /** Ends every session's tmux jobs and running commands. */
         private val STOP_ALL get() = PRELUDE + """

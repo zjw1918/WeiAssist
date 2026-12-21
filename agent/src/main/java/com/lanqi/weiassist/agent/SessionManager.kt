@@ -43,7 +43,8 @@ class SessionManager(
 ) {
     /** Localized texts the manager needs (supplied by the controller, which has a Context). */
     interface Strings {
-        fun friendly(msg: String): String
+        /** [msg], an error of core [core], as advice for the user. */
+        fun friendly(core: String, msg: String): String
         fun runtimeRestarted(): String
         fun continueTask(): String
         /** The session was made by AI core [core], which this build doesn't have. */
@@ -255,7 +256,7 @@ class SessionManager(
                 Log.w(TAG, "${core.info.id} could not run $line for $id", e)
                 val msg = if (e is kotlinx.coroutines.TimeoutCancellationException) "${core.info.name} did not start in time." else e.message ?: e.javaClass.simpleName
                 val name = ChatItem.Command(line).name
-                update(id) { SessionReducer.reduce(it, JSONObject().put("type", "command_result").put("name", name).put("kind", "error").put("text", strings.friendly(msg)), System.currentTimeMillis()) }
+                update(id) { SessionReducer.reduce(it, JSONObject().put("type", "command_result").put("name", name).put("kind", "error").put("text", strings.friendly(core.info.id, msg)), System.currentTimeMillis()) }
             }
         }
     }
@@ -357,7 +358,7 @@ class SessionManager(
                 Log.w(TAG, "${core.info.id} could not run $id", e)
                 val msg = if (e is kotlinx.coroutines.TimeoutCancellationException) "${core.info.name} did not start in time." else e.message ?: e.javaClass.simpleName
                 if (live[id]?.value?.busy == true) {
-                    update(id) { SessionReducer.reduce(it, JSONObject().put("type", "error").put("message", msg), System.currentTimeMillis(), strings::friendly) }
+                    update(id) { SessionReducer.reduce(it, JSONObject().put("type", "error").put("message", msg), System.currentTimeMillis()) { e -> strings.friendly(core.info.id, e) } }
                     finished(id)
                 }
             }
@@ -504,7 +505,7 @@ class SessionManager(
             coreOf(id)?.let { c -> scope.launch { c.abort(id) } }
             return
         }
-        update(id) { SessionReducer.reduce(it, m, System.currentTimeMillis(), strings::friendly) }
+        update(id) { SessionReducer.reduce(it, m, System.currentTimeMillis()) { e -> strings.friendly(core, e) } }
         if (wasBusy && !live[id]!!.value.busy) finished(id)
         if (!wasBusy && live[id]!!.value.busy) {
             // A run the core started by itself: it can be steered, and a phone session needs its screen back.

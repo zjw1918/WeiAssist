@@ -68,8 +68,17 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             val provider = s.provider
+            // Antigravity: its own account and models, and the engine of new sessions while it is the source.
+            val agySetup = vm.agySetup?.takeIf { vm.engines.any { it.id == AGY_ENGINE } }
+            val engine by vm.defaultEngine.collectAsStateWithLifecycle()
+            val agyOn = agySetup != null && engine == AGY_ENGINE
+            val agy = agySetup?.let { rememberAgyReadiness(vm, it) }
             SectionHeader(stringResource(R.string.section_source))
-            ProviderSourcePicker(vm, s.source)
+            ProviderSourcePicker(vm, s.source, agyOn, agy, hasAgy = agySetup != null)
+            if (agyOn) {
+                AgyProviderSections(vm, agySetup!!, agy)
+                return@Column
+            }
             // The gateway's providers and sign-ins are its own: managed in its app.
             if (s.source == ProviderSource.Gateway) {
                 SectionHeader(stringResource(R.string.section_provider))

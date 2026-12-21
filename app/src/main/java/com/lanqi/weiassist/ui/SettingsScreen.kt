@@ -49,12 +49,19 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
     fun open(intent: Intent) = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     // DeepSeek Harness's setup screen is open (it replaces this tab, like a provider's form).
     var dshSetup by rememberSaveable { mutableStateOf(false) }
+    // Likewise Antigravity's.
+    var agySetup by rememberSaveable { mutableStateOf(false) }
     // Likewise Linux commands' (Termux) setup screen.
     var termuxSetup by rememberSaveable { mutableStateOf(false) }
     val termux = vm.termux
     val setup = vm.dshSetup
     if (dshSetup && termux != null && setup != null) {
         DshSetupScreen(vm, termux, setup) { dshSetup = false }
+        return
+    }
+    val agy = vm.agySetup
+    if (agySetup && termux != null && agy != null) {
+        AgySetupScreen(vm, termux, agy) { agySetup = false }
         return
     }
     if (termuxSetup && termux != null) {
@@ -101,7 +108,7 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
 
             termux?.let { t -> LinuxSection(t) { termuxSetup = true } }
 
-            EngineSection(vm, s) { dshSetup = true }
+            EngineSection(vm, s, openDshSetup = { dshSetup = true }, openAgySetup = { agySetup = true })
 
             SectionHeader(stringResource(R.string.gateway_title))
             Group { Column(Modifier.padding(GroupContentPadding)) { GatewaySection() } }
@@ -149,12 +156,14 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
 
 /**
  * The AI engine new sessions use: each installed one with whether it can run now (DeepSeek Harness needs its setup in
- * Termux), and the default to pick. A session keeps the engine it started with.
+ * Termux), and the default to pick. A session keeps the engine it started with. Antigravity is not among them: it
+ * brings its own account, so it is chosen as a provider source in AI providers; only its setup is here.
  */
 @Composable
-private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> Unit) {
-    val engines = vm.engines
-    if (engines.size < 2) return
+private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> Unit, openAgySetup: () -> Unit) {
+    val all = vm.engines
+    if (all.size < 2) return
+    val engines = all.filter { it.id != AGY_ENGINE }
     val default by vm.defaultEngine.collectAsStateWithLifecycle()
     // Why each engine can't run now (null: it can); absent while checking.
     val problems = remember { mutableStateMapOf<String, String?>() }
@@ -194,7 +203,7 @@ private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> U
                     else -> stringResource(R.string.engine_ready)
                 },
                 descriptionColor = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                // DeepSeek Harness not ready: its setup.
+                // Not ready: its setup.
                 onClick = when {
                     usable || default == e.id -> ({ vm.selectCore(e.id) })
                     checked && e.id == DSH -> openDshSetup
@@ -205,13 +214,27 @@ private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> U
             )
         }
     }
-    if (engines.any { it.id == DSH }) {
+    if (default == AGY_ENGINE) Text(
+        stringResource(R.string.engine_agy_in_use), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+    )
+    val hasDsh = engines.any { it.id == DSH }
+    val hasAgy = all.any { it.id == AGY_ENGINE }
+    if (hasDsh || hasAgy) {
         Group(Modifier.padding(top = 8.dp)) {
-            GroupRow(
+            if (hasDsh) GroupRow(
                 title = stringResource(R.string.dsh_setup_title), description = stringResource(R.string.dsh_setup_row_hint),
                 icon = R.drawable.ic_terminal, onClick = openDshSetup,
                 trailing = { AppIcon(R.drawable.ic_chevron_right, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             )
+            if (hasAgy) {
+                if (hasDsh) GroupDivider()
+                GroupRow(
+                    title = stringResource(R.string.agy_setup_title), description = stringResource(R.string.agy_setup_row_hint),
+                    icon = R.drawable.ic_terminal, onClick = openAgySetup,
+                    trailing = { AppIcon(R.drawable.ic_chevron_right, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
+            }
         }
     }
     Text(

@@ -100,4 +100,5 @@
     <string name="tg_question_closed">Answered on the phone, or no longer asked.</string>
     <string name="command_unknown">%2$s has no /%1$s command.</string>
     <string name="command_known">Its commands: %1$s.</string>
+    <string name="err_agy_signed_out">Antigravity is not signed in: sign in with Google in AI providers → Antigravity.</string>
 </resources>

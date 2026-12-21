@@ -65,6 +65,9 @@ Status legend: ✅ done · 🔨 next · ⬜ planned. Current status and todo: [P
     - ✅ dsh's slash commands (`/plan`, `/goal`, `/compact`, `/feedback`, `/permission`), suggested as `/` is typed;
     - ✅ the context ring with the session model's window and dsh's own size estimate, updated after compaction;
     - native Android builds of dsh's modules (upstream), so it can run in Termux without Ubuntu.
+  - 🚧 A third core: Google's Antigravity CLI through its ACP server (see ARCHITECTURE, "Antigravity"), installed from
+    Settings, chosen as a provider source in AI providers (its Google sign-in, model and thinking level there), its tool
+    permission set from its setup screen.
   - Optional, not planned yet (do only when asked):
     - dsh's `web_search`: it uses the DeepSeek Search API with a DeepSeek key read from dsh's environment, and the app
       keeps keys out of dsh, so dsh hides the tool (`web_fetch` works). The plan: give dsh's `web-deepseek-api` a

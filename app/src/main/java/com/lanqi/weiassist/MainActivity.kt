@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
     var debugRun = false
     var debugPhone = true
     var debugMock: Boolean? = null
-    /** `--es core dsh|pi`: the AI core new sessions use (DeepSeek Harness is a prototype). */
+    /** `--es core pi|dsh|agy`: the AI core new sessions use. */
     var debugCore: String? = null
     /** `--ez mainOnly true|false`: phone sessions use the phone's own screen, as without the shell helper. */
     var debugMainOnly: Boolean? = null

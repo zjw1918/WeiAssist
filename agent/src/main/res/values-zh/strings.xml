@@ -98,4 +98,5 @@
     <string name="tg_question_closed">已在手机上回答，或不再需要回答。</string>
     <string name="command_unknown">%2$s 没有 /%1$s 命令。</string>
     <string name="command_known">它的命令：%1$s。</string>
+    <string name="err_agy_signed_out">Antigravity 尚未登录：请在“AI 服务 → Antigravity”中使用 Google 登录。</string>
 </resources>

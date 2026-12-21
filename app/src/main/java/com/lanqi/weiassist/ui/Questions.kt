@@ -32,7 +32,7 @@ import com.lanqi.weiassist.agent.QuestionOption
 /**
  * What the agent asks the user, above the message box: one question at a time. A choice answers it (several are
  * picked, then Next); words typed in the message box answer it too; Skip leaves it unanswered. A plan to review
- * shows the plan itself.
+ * shows the plan itself. In a low space the detail shrinks (it scrolls), never the choices: give the card a weight.
  */
 @Composable
 fun QuestionCard(draft: AnswerDraft, onStep: ((AnswerDraft) -> AnswerDraft) -> Unit, modifier: Modifier = Modifier) {
@@ -59,7 +59,7 @@ fun QuestionCard(draft: AnswerDraft, onStep: ((AnswerDraft) -> AnswerDraft) -> U
             Text(q.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 6.dp, bottom = 6.dp))
             if (q.detail.isNotBlank()) {
                 Surface(
-                    Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 8.dp).heightIn(max = 260.dp), shape = MaterialTheme.shapes.medium,
+                    Modifier.weight(1f, fill = false).fillMaxWidth().padding(end = 6.dp, bottom = 8.dp).heightIn(max = 260.dp), shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
                 ) {
                     MarkdownText(q.detail, Modifier.verticalScroll(rememberScrollState()).padding(10.dp))

@@ -154,10 +154,15 @@ fun openGateway(ctx: Context) {
 
 /**
  * Where the assistant's AI providers come from (top of the Providers tab): WeiAssist's own, or the Gateway app, which
- * then carries every engine's requests. Only the user switches; the gateway must be serving models to be chosen.
+ * then carries every engine's requests, or Antigravity ([agy]: its readiness, null if this build has no agy), which
+ * brings its own Google account and models and so is also the engine new sessions use ([agyOn]). Only the user
+ * switches; the gateway must be serving models to be chosen, and Antigravity installed (Settings).
  */
 @Composable
-fun ProviderSourcePicker(vm: com.lanqi.weiassist.AppViewModel, source: ProviderSource) {
+fun ProviderSourcePicker(
+    vm: com.lanqi.weiassist.AppViewModel, source: ProviderSource,
+    agyOn: Boolean = false, agy: com.lanqi.weiassist.agent.AgySetup.Readiness? = null, hasAgy: Boolean = false,
+) {
     val ctx = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val gw = rememberGatewayStatus()
@@ -174,11 +179,14 @@ fun ProviderSourcePicker(vm: com.lanqi.weiassist.AppViewModel, source: ProviderS
         GroupRow(
             title = stringResource(R.string.source_weiassist), icon = R.drawable.ic_sparkle,
             description = stringResource(R.string.source_weiassist_desc),
-            onClick = if (source == ProviderSource.WeiAssist || busy) null else { { error = null; scope.launch { vm.selectSource(ProviderSource.WeiAssist) } } },
-            trailing = { check(source == ProviderSource.WeiAssist) },
+            onClick = if (source == ProviderSource.WeiAssist && !agyOn || busy) null else { {
+                error = null
+                scope.launch { if (vm.selectSource(ProviderSource.WeiAssist) == null) vm.useAgy(false) }
+            } },
+            trailing = { check(source == ProviderSource.WeiAssist && !agyOn) },
         )
         GroupDivider()
-        val on = source == ProviderSource.Gateway
+        val on = source == ProviderSource.Gateway && !agyOn
         GroupRow(
             title = stringResource(R.string.source_gateway), icon = R.drawable.ic_sparkle,
             description = error ?: stringResource(
@@ -191,12 +199,15 @@ fun ProviderSourcePicker(vm: com.lanqi.weiassist.AppViewModel, source: ProviderS
             descriptionColor = if (error != null || on && gw == GatewayStatus.Off) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             onClick = {
                 when {
+                    // The gateway is still the source of WeiAssist's providers: only Antigravity steps back.
+                    agyOn && source == ProviderSource.Gateway && gw == GatewayStatus.Serving -> vm.useAgy(false)
                     gw == GatewayStatus.NotInstalled || gw == GatewayStatus.Off || on -> openGateway(ctx)
                     gw == GatewayStatus.Serving && !busy -> {
                         busy = true
                         error = null
                         scope.launch {
                             error = runCatching { vm.selectSource(ProviderSource.Gateway) }.getOrElse { it.message ?: it.javaClass.simpleName }
+                            if (error == null) vm.useAgy(false)
                             busy = false
                         }
                     }
@@ -207,6 +218,18 @@ fun ProviderSourcePicker(vm: com.lanqi.weiassist.AppViewModel, source: ProviderS
                 if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else check(on)
             },
         )
+        if (hasAgy) {
+            GroupDivider()
+            // Installed (signed in or not: the sign-in is below once it is chosen) to be chosen.
+            val usable = agy == com.lanqi.weiassist.agent.AgySetup.Readiness.Ready || agy == com.lanqi.weiassist.agent.AgySetup.Readiness.SignedOut
+            GroupRow(
+                title = stringResource(R.string.source_agy), icon = R.drawable.ic_sparkle,
+                description = agySourceDescription(agy),
+                descriptionColor = if (agy is com.lanqi.weiassist.agent.AgySetup.Readiness.Termux) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = if (agyOn || !usable || busy) null else { { error = null; vm.useAgy(true) } },
+                trailing = { check(agyOn) },
+            )
+        }
     }
     // In use: its models as it serves them now (sign-ins added or removed in its console), each time this tab opens.
     val refresh = source == ProviderSource.Gateway && gw == GatewayStatus.Serving

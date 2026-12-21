@@ -20,6 +20,8 @@ dependencies {
     api(project(":core"))
     implementation(project(":core-pi"))
     implementation(project(":core-dsh"))
+    // api: the setup screen uses its model choices (AgyOptions).
+    api(project(":core-agy"))
     api(project(":phone"))
     api(project(":shell"))
     api(project(":channels"))

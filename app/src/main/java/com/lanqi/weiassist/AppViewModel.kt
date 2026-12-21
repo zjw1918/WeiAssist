@@ -204,6 +204,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Sets DeepSeek Harness up in Termux, for its setup screen. */
     val dshSetup get() = controller.value?.dshSetup
 
+    /** Installs Antigravity in Termux and signs it in, for its setup screen. */
+    val agySetup get() = controller.value?.agySetup
+    suspend fun agyReadiness(): com.lanqi.weiassist.agent.AgySetup.Readiness? = agySetup?.readiness()
+    suspend fun agyOptions() { controller.value?.agyOptions() }
+    fun installAgy() { controller.value?.installAgy() }
+    // In the app's scope: each goes on while the user is in the browser, or leaves the screen.
+    fun signInAgy() { viewModelScope.launch { controller.value?.signInAgy() } }
+    fun finishAgySignIn(code: String) { viewModelScope.launch { controller.value?.finishAgySignIn(code) } }
+    fun cancelAgySignIn() { viewModelScope.launch { agySetup?.cancelSignIn() } }
+    /** Antigravity as the provider source, and so the engine of new sessions; off: the engine used before it. */
+    fun useAgy(on: Boolean) { controller.value?.useAgy(on) }
+    /** Set agy's tool permission; null, or why it could not. */
+    suspend fun setAgyToolPermission(value: String): String? {
+        val c = controller.value ?: return "The agent is not running."
+        return c.setAgyToolPermission(value)
+    }
+    fun openUrl(url: String) { controller.value?.openUrl(url) }
+
     fun setMock(on: Boolean) { useMock = on; controller.value?.mockBaseUrl = if (on) MOCK_BASE_URL else null }
 
     /** Enabled in system settings: true at once on launch, before the service has (re)connected. */

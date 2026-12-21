@@ -18,9 +18,9 @@
 
 小维助手是一个开源的 AI 智能体，替你操作 Android 手机，中间没有服务器。它能使用你的应用、运行 Linux 命令、处理照片和文件，还能同时进行多个任务。不在手机旁边？用 Telegram 也能找它。这是一个研究和学习项目。
 
-**AI 引擎由你选。** 智能体循环可以跑在内置的 [Pi](https://github.com/earendil-works/pi) 上，也可以跑在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 上（应用会帮你安装）。中间没有我们的服务器：应用直接连接你的 AI 服务，密钥只保存在手机上。
+**AI 引擎由你选。** 智能体循环可以跑在内置的 [Pi](https://github.com/earendil-works/pi) 上，也可以跑在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 或 Google 的 [Antigravity CLI](https://antigravity.google) 上（应用会帮你安装）。中间没有我们的服务器：应用直接连接你的 AI 服务，密钥只保存在手机上。
 
-**可选：把手机变成 AI 网关。** 装上可选的“网关”应用，手机就会运行 [magpie](https://github.com/yetone/magpie)：用你的订阅和密钥登录一次，所有引擎、手机上的其他应用和局域网里的设备都能通过同一个 API 使用它们。[详见下文](#ai-网关magpie)。
+**可选：把手机变成 AI 网关。** 装上可选的“网关”应用，手机就会运行 [magpie](https://github.com/yetone/magpie)：用你的订阅和密钥登录一次，Pi、DeepSeek Harness、手机上的其他应用和局域网里的设备都能通过同一个 API 使用它们。[详见下文](#ai-网关magpie)。
 
 [下载](https://github.com/zjw1918/WeiAssist/releases/latest) · [Termux 设置](docs/TERMUX.md) · [Telegram](docs/TELEGRAM.md) · [AI 网关](#ai-网关magpie) · [语音输入](#语音输入) · [架构](docs/ARCHITECTURE.md) · [进度](docs/PROGRESS.md) · [路线图](docs/ROADMAP.md)（文档为英文）
 
@@ -42,19 +42,20 @@
 2. 新建一个对话，问它点什么。
 3. 可选，都在 **设置** 里：
    - **Linux 命令：** 按引导设置 [Termux](https://termux.dev)，它就能查资料、处理数据、写代码并运行。在小米/HyperOS 上，如果小维助手连不上 Termux，先打开一次 Termux。
-   - **AI 引擎：** 继续用 Pi，或安装 DeepSeek Harness（需要 Termux，约 1.5 GB 空间，安装需 10–30 分钟）。
+   - **AI 引擎：** 继续用 Pi，或安装 DeepSeek Harness（需要 Termux，约 1.5 GB 空间，安装需 10–30 分钟）或 Antigravity（需要 Termux 和 arm64 手机，约 300 MB，一两分钟，另需 Google 账号）。之后在 **AI 服务** 中选择 Antigravity 作为来源，并在那里用 Google 登录。
    - **手机任务：** 打开它的无障碍服务，让它操作手机上的应用。
    - **Telegram：** 配对一个机器人，随时随地找它（[说明](docs/TELEGRAM.md)）。
 
 ## AI 引擎
 
-| | **Pi** | **DeepSeek Harness** |
-| --- | --- | --- |
-| 安装 | 内置 | 在 设置 → AI 引擎 一键安装；在 Termux 里装好 Ubuntu、Node.js 和 dsh |
-| 能力 | 精简、快速的智能体循环 | 自带文件、bash、子智能体、网页抓取、技能和工作流 |
-| 版本 | 随应用附带 | 默认安装测试过的版本；也可以装更新的或任意版本，随时退回 |
+| | **Pi** | **DeepSeek Harness** | **Antigravity** |
+| --- | --- | --- | --- |
+| 安装 | 内置 | 在 设置 → AI 引擎 一键安装；在 Termux 里装好 Ubuntu、Node.js 和 dsh | 在 设置 → AI 引擎 安装（直接在 Termux 中运行）；在 AI 服务 中选择它、用 Google 登录并选模型 |
+| 能力 | 精简、快速的智能体循环 | 自带文件、bash、子智能体、网页抓取、技能和工作流 | 自带文件、命令、子智能体和网页搜索 |
+| 模型 | 你的 AI 服务 | 你的 AI 服务 | 你的 Google 账号在 Antigravity 中可用的模型 |
+| 版本 | 随应用附带 | 默认安装测试过的版本；也可以装更新的或任意版本，随时退回 | Google 当前发布的版本 |
 
-两个引擎使用同样的 AI 服务、密钥和登录，也都有应用的手机工具和安全检查。每个对话一直使用它开始时的引擎。
+Pi 和 DeepSeek Harness 使用同样的 AI 服务、密钥和登录。Antigravity 有自己的账号和模型，所以在 **AI 服务** 中它是与小维助手、网关并列的一个来源：选择它也就让它成为新会话的引擎。它的工具权限（无需询问即可做的事）在它的设置页面中。所有引擎都有应用的手机工具和安全检查。每个对话一直使用它开始时的引擎。
 
 ## AI 网关（magpie）
 

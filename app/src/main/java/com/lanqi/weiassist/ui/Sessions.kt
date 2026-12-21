@@ -555,7 +555,8 @@ fun SessionScreen(vm: AppViewModel, session: SessionState?) {
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(inner)) {
-            ScreenPreview(vm, s)
+            // Typing an answer: the keyboard leaves no room for both the question and the live screen.
+            if (session.asks.isEmpty() || WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) ScreenPreview(vm, s, asking = session.asks.isNotEmpty())
             // Opens at the end (the index is clamped to the last row), without laying out the top first.
             val list = rememberSaveable(session.id, saver = LazyListState.Saver) { LazyListState(Int.MAX_VALUE) }
             val blocks = remember(session.items, session.busy) { chatBlocks(session.items, session.busy) }
@@ -612,7 +613,8 @@ fun SessionScreen(vm: AppViewModel, session: SessionState?) {
                 if (s.status != SessionStatus.Idle) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End) { SessionActions(s, vm) }
                 // The agent waits for the user's answer: its question, above the box (what is typed answers it).
                 val asking = session.asks.firstOrNull()
-                if (asking != null) QuestionCard(vm.draftOf(asking), { step -> vm.answer(s.id, asking, step) }, Modifier.padding(bottom = 8.dp))
+                // Weighted: it gets what the message box and the rest leave, not the other way round.
+                if (asking != null) QuestionCard(vm.draftOf(asking), { step -> vm.answer(s.id, asking, step) }, Modifier.weight(1f, fill = false).padding(bottom = 8.dp))
                 // Typing a slash command's name: the session's core's commands that match.
                 val commands by vm.coreCommands.collectAsStateWithLifecycle()
                 if (asking == null) CommandSuggestions(vm.reply, commands[s.core].orEmpty(), { vm.reply = it }, Modifier.padding(bottom = 8.dp))
@@ -716,9 +718,9 @@ private fun SessionActions(s: SessionSummary, vm: AppViewModel) {
     }
 }
 
-/** The session's virtual display, live, once it has used it; tap to enlarge. */
+/** The session's virtual display, live, once it has used it; tap to enlarge (not while a question needs the room). */
 @Composable
-private fun ScreenPreview(vm: AppViewModel, s: SessionSummary) {
+private fun ScreenPreview(vm: AppViewModel, s: SessionSummary, asking: Boolean) {
     val displays by vm.displays.collectAsStateWithLifecycle()
     val display = displays[s.id]?.takeIf { s.usedScreen } ?: return
     if (!vm.showPreviews) {
@@ -729,7 +731,7 @@ private fun ScreenPreview(vm: AppViewModel, s: SessionSummary) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         LivePreview(
             vm, display, PreviewHub.Purpose.Page,
-            Modifier.height(if (large) 520.dp else 240.dp).clickable { large = !large },
+            Modifier.height(if (large && !asking) 520.dp else 240.dp).clickable(enabled = !asking) { large = !large },
             stringResource(R.string.live_screen_of, s.title),
         )
         TextButton(onClick = { vm.showPreviews(false) }, modifier = Modifier.align(Alignment.TopEnd)) { Text(stringResource(R.string.hide)) }

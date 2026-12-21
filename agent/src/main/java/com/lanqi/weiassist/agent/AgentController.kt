@@ -45,8 +45,20 @@ class AgentController(context: Context) {
         directKey = GatewayLink.LOCAL_KEY,
         log = { android.util.Log.d("DshEngine", it) },
     )
+    /** Installs Google's Antigravity CLI in Termux (Settings → AI engine) and signs it in (AI providers). */
+    val agySetup = AgySetup(appContext, termux, scope)
+    /** Antigravity (agy), run in Termux: its own account and models, so nothing of Pi's providers goes to it. */
+    private val agy = com.lanqi.weiassist.agy.AgyEngine(
+        launch = { port, secret -> termux.launchAgy(port, secret) },
+        workspace = { id -> if (id == com.lanqi.weiassist.agy.AgyEngine.SCRATCH) termux.folder(".weiassist-agy/scratch") else termux.sessionFolder(id) },
+        choice = { agySetup.choice.value },
+        onOptions = agySetup::onOptions,
+        onSignedIn = agySetup::onSignedIn,
+        signedOutMessage = appContext.getString(R.string.err_agy_signed_out),
+        log = { android.util.Log.d("AgyEngine", it) },
+    )
     /** The installed AI cores; a session runs on the one it was made with. New ones use the saved default. */
-    private val cores = CoreRegistry(listOf(pi, dsh), defaultId = PiEngine.ID).also { r ->
+    private val cores = CoreRegistry(listOf(pi, dsh, agy), defaultId = PiEngine.ID).also { r ->
         context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("core", null)?.takeIf { r[it] != null }?.let { r.defaultId = it }
     }
     /** Sign-in, providers and the model catalog: Pi keeps them, and every core uses the model chosen there. */
@@ -165,7 +177,7 @@ class AgentController(context: Context) {
     val sessions = SessionManager(
         cores, SessionStore(appContext.filesDir), scope,
         object : SessionManager.Strings {
-            override fun friendly(msg: String) = this@AgentController.friendly(msg)
+            override fun friendly(core: String, msg: String) = this@AgentController.friendly(core, msg)
             override fun runtimeRestarted() = appContext.getString(R.string.err_runtime_restarted)
             override fun continueTask() = appContext.getString(R.string.continue_task)
             override fun missingCore(core: String) = appContext.getString(R.string.err_missing_core, core)
@@ -358,7 +370,7 @@ class AgentController(context: Context) {
     /**
      * When new sessions use DeepSeek Harness, boot it now, in the background: proot, Node and dsh take half a minute,
      * which the first message would otherwise wait for (it then waits only for what's left). A dsh that can't start
-     * says why with that message too, as before.
+     * says why with that message too, as before. Antigravity likewise (a few seconds).
      */
     private fun warmDsh() {
         scope.launch(Dispatchers.IO) {
@@ -368,6 +380,10 @@ class AgentController(context: Context) {
                 val r = runCatching { dshSetup.readiness() }.getOrNull()
                 if (r !is DshSetup.Readiness.Termux && r != null) { if (r == DshSetup.Readiness.Outdated) dshSetup.updateIfOutdated(); break }
                 kotlinx.coroutines.delay(10_000)
+            }
+            if (cores.defaultId == com.lanqi.weiassist.agy.AgyEngine.ID) {
+                if (agySetup.problem() == null) runCatching { agy.start() }.onFailure { android.util.Log.w("AgyEngine", "warm-up: ${it.message}") }
+                return@launch
             }
             if (cores.defaultId != com.lanqi.weiassist.dsh.DshEngine.ID) return@launch
             if (dshSetup.problem() != null) return@launch
@@ -766,6 +782,7 @@ class AgentController(context: Context) {
             waiting.forEach { id -> runCatching { sessions.abandon(id) } }
             termux.stopAllJobs()
             termux.stopDsh()
+            termux.stopAgy()
         }
     }
 
@@ -788,19 +805,54 @@ class AgentController(context: Context) {
     /** The AI core new sessions use (Settings). Each session keeps its own for good. */
     val defaultEngine: StateFlow<String> = _defaultEngine.asStateFlow()
 
-    /** The AI core new sessions use from now on ("pi", "dsh"), saved; unknown ids are ignored. */
+    /** The AI core new sessions use from now on ("pi", "dsh", "agy"), saved; unknown ids are ignored. */
     fun selectCore(id: String) {
         if (cores[id] == null) return
         cores.defaultId = id
         _defaultEngine.value = id
-        prefs.edit().putString("core", id).apply()
+        prefs.edit().putString("core", id).apply { if (id != com.lanqi.weiassist.agy.AgyEngine.ID) putString(KEY_CORE_BEFORE_AGY, id) }.apply()
         warmDsh()
     }
+
+    /**
+     * Antigravity as the provider source (AI providers): it brings its own account and models, so it is also the engine
+     * new sessions use. Off: back to the engine used before it (Pi or DeepSeek Harness).
+     */
+    fun useAgy(on: Boolean) {
+        val agyId = com.lanqi.weiassist.agy.AgyEngine.ID
+        when {
+            on -> selectCore(agyId)
+            cores.defaultId == agyId -> selectCore(prefs.getString(KEY_CORE_BEFORE_AGY, null)?.takeIf { cores[it] != null } ?: PiEngine.ID)
+        }
+    }
+
+    /** Set agy's tool permission; agy restarts for it once none of its sessions works. Returns null, or why it could not. */
+    suspend fun setAgyToolPermission(value: String): String? =
+        agySetup.setToolPermission(value) ?: run { agy.restartWhenIdle(); null }
 
     /** Why core [id] can't run now (DeepSeek Harness: Termux, or its setup), or null when it can. */
     suspend fun engineProblem(id: String): String? = when (id) {
         com.lanqi.weiassist.dsh.DshEngine.ID -> dshSetup.problem()
+        com.lanqi.weiassist.agy.AgyEngine.ID -> agySetup.problem()
         else -> null
+    }
+
+    fun openUrl(url: String) { _openInBrowser.tryEmit(url) }
+
+    /** Ask Antigravity for its models and the thinking levels of [model]: also tells whether it is signed in. */
+    suspend fun agyOptions(model: String? = agySetup.choice.value.model) = agy.options(model)
+
+    /** Install or update Antigravity; one that runs now starts anew with it. */
+    fun installAgy() = agySetup.install(after = agy::restart)
+
+    /** Antigravity's sign-in: the page opens in the browser. */
+    suspend fun signInAgy() { agySetup.startSignIn()?.let { _openInBrowser.tryEmit(it) } }
+
+    /** The sign-in's [code] for Antigravity. The running agy may still think it is signed out: it starts anew. */
+    suspend fun finishAgySignIn(code: String) {
+        if (!agySetup.finishSignIn(code)) return
+        agy.restart()
+        runCatching { agyOptions() }.onFailure { android.util.Log.w("AgyEngine", "models: ${it.message}") }
     }
 
     /**
@@ -842,7 +894,9 @@ class AgentController(context: Context) {
 
     // ---- helpers ----------------------------------------------------------------------------------
     /** Turn the provider's error text into something a user can act on; keep the original for the trace. */
-    private fun friendly(msg: String): String = when {
+    private fun friendly(core: String, msg: String): String = when {
+        // agy has its own account and models: advice about the app's providers would be wrong.
+        core == com.lanqi.weiassist.agy.AgyEngine.ID -> msg
         _state.value.source == ProviderSource.Gateway && GatewayLink.unreachable(msg) ->
             appContext.getString(R.string.err_gateway_unreachable) + "\n" + msg
         // Any other provider that didn't answer: which one, and where (a server on the network may be off or asleep).
@@ -867,6 +921,8 @@ class AgentController(context: Context) {
         "insufficient_quota" in msg || "credit balance is too low" in msg || "429" in msg && "quota" in msg
 
     private companion object {
+        /** The engine new sessions used before Antigravity was chosen, to go back to. */
+        const val KEY_CORE_BEFORE_AGY = "core.beforeAgy"
         const val COLLECT_EVERY_MS = 15_000L
         /** How often tmux jobs are looked at while there are some (one Termux call per session that has them). */
         const val JOBS_WATCH_MS = 15_000L

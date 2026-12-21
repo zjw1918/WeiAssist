@@ -231,6 +231,47 @@ entry in the registry.
   becomes a note. The app's thinking level becomes the nearest effort the session's model offers: the level itself,
   else the nearest above, else the highest, as the app picks a level for a model.
 
+### Antigravity
+
+`:core-agy` (`AgyEngine`) runs Google's Antigravity CLI (agy, tested with 1.6.1) through its own ACP server, `agy acp`
+([Agent Client Protocol](https://agentclientprotocol.com): JSON-RPC, a message per line). `--es core agy` in debug builds.
+
+```
+ WeiAssist ── AgyEngine: 127.0.0.1:<port>, secret ◀── ACP: agy's stdin and stdout ── tmux "agy": agy acp (Termux)
+              McpServer: 127.0.0.1:<port>/mcp/<session>, a token each ◀── HTTP ── agy's MCP client
+```
+
+- **Native:** Google ships an `android_arm64` build, so agy runs in Termux itself (no Ubuntu). `AgySetup` runs Google's
+  installer there (`~/.local/bin/agy`), and `agy update` for updates. Its files are in `~/.weiassist-agy`.
+- **Launch** (`Termux.launchAgy`): a tmux window whose shell connects to the app, sends the secret and `exec`s agy with
+  the connection as stdin and stdout. The connection's end is agy's end of input, so agy ends with the app. One
+  descriptor must stay on the window's terminal, or tmux hangs agy up at once.
+- **Account and models are agy's.** The sign-in is `agy acp --login`: it prints a link, and reads the code the page
+  ends with from a named pipe. agy keeps the tokens; the app sees only the code passing through. Pi's providers and the
+  Gateway play no part: `SessionConfig.model` is ignored.
+- **A provider source.** In AI providers Antigravity is a source beside WeiAssist and the Gateway, since its account
+  only works through agy: choosing it makes agy the default core (`AgentController.useAgy`), and choosing another source
+  goes back to the core used before (`core.beforeAgy`). Its sign-in, and the models and thinking levels of ACP's
+  `configOptions`, are shown there with the same model picker as other providers. Settings keeps only its setup.
+- **Tool permission** is agy's own `toolPermission` in `~/.gemini/antigravity-cli/settings.json` (`request-review`, the
+  default, `always-proceed`, `strict`, `proceed-in-sandbox`); ACP doesn't expose it. The setup screen rewrites that key,
+  keeping the rest of the file, and agy restarts once none of its sessions works (`AgyEngine.restartWhenIdle`), since it
+  reads its settings when it starts. ACP's session modes (`default`, `accept-edits`, `auto`, `plan`) are not offered.
+- **Tools:** agy keeps all its own. The app's come from `McpServer`, without those agy has its own for
+  (`AgyTools.REPLACED`), and marked `antigravity/alwaysLoad` so the model sees them at once. Each MCP call goes through
+  `before_tool`, then `tool`.
+- **MCP's three minutes:** agy gives an MCP call 180 s, and over ACP nothing changes that (`timeoutSeconds`, `_meta` and
+  progress notifications were tried). The user may need longer to allow a tap. So a call not done after 160 s answers
+  "still running" and goes on, and the model waits for it with `native_wait_result`; the chat shows one step.
+- **Permissions:** agy asks for its own commands and other sensitive steps (`session/request_permission`). The app's
+  `before_tool` is asked first, then the user, with the question card. What agy allows by its own settings (files in the
+  session's folder, rules the user chose with "always") runs without `before_tool`: ACP doesn't ask about it. Its
+  `ask_question` comes as a form (`elicitation/create`), shown with the same card.
+- **Turns:** a message into a running turn is another `session/prompt`; agy answers the first at once and goes on under
+  the second, so a session is idle when none is open. Updates outside a prompt are a background task that woke agy: a
+  run of its own, over after 6 s of quiet.
+- **Transcript:** agy keeps the conversation; the app saves only its id (`[{"agy": "<id>"}]`) and uses `session/resume`.
+
 ## The shell backend (`:shell`)
 
 Virtual displays for other apps, input on any display and `am start --display` need the shell user's
