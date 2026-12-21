@@ -36,7 +36,7 @@
 
 ## 快速开始
 
-1. 打开小维助手，连接一个 AI 服务：用 ChatGPT、SuperGrok 或 X Premium 账号登录，或粘贴 API 密钥。如果 AI 网关已开启并登录，也可以点 **使用网关**。
+1. 打开小维助手，连接一个 AI 服务：用账号登录（ChatGPT 直接登录或通过 Codex、SuperGrok 或 X Premium、GitHub Copilot、OpenRouter 等），或粘贴 API 密钥。如果 AI 网关已开启并登录，也可以点 **使用网关**。
 2. 新建一个对话，问它点什么。
 3. 可选，都在 **设置** 里：
    - **Linux 命令：** 按引导设置 [Termux](https://termux.dev)，它就能查资料、处理数据、写代码并运行。在小米/HyperOS 上，如果小维助手连不上 Termux，先打开一次 Termux。
@@ -59,7 +59,7 @@ Pi 和 DeepSeek Harness 使用同样的 AI 服务、密钥和登录。Antigravit
 
 AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Termux 中安装并运行 [magpie](https://github.com/yetone/magpie) 官方的 Android 版本：你的服务商、订阅、路由和格式转换，集中在手机上。magpie 会自动更新。
 
-- **一个开关，所有引擎。** 在小维助手的 **AI 服务 → AI 服务商来源** 里选 **WeiAssist**（在应用里设置的服务商）或 **网关**。选网关后，Pi 和 DeepSeek Harness 的每个请求都发给它。随时可以切回，两边各自记住自己的服务商和模型。
+- **一个开关，所有引擎。** 在小维助手的 **AI 服务 → AI 服务商来源** 里选 **WeiAssist**（在应用里设置的服务商）或 **网关**。选网关后，Pi 和 DeepSeek Harness 的每个请求都发给它。随时可以切回，两边各自记住自己的服务商和模型。Antigravity 不经过网关：它用自己的 Google 账号，用它开始的对话也一直用它。
 - **你的订阅，处处可用。** 在网关的控制台登录一次（ChatGPT 等订阅，或 API 密钥）：助手、手机上的其他应用和局域网里的设备都用同样的账号。
 - **每个模型用它自己的格式。** 网关原生支持 Anthropic Messages 或 OpenAI Responses 格式的模型，就用那个格式请求，思考、缓存和推理不经转换、完整保留。
 - **给你的设备一个 API。** 兼容 OpenAI、Anthropic 和 Gemini：局域网里是 `http://<手机 IP>:3425/v1`，手机上是 `http://127.0.0.1:3425/v1`。任何工具和电脑都能直接用。
@@ -74,6 +74,8 @@ AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Ter
 同一页面的 **更新** 会安装 magpie 的最新版本；magpie 运行时也会自己更新。它的密钥和登录保存在 Termux 中（`~/.config/magpie`），Termux 里的其他程序可以读取。
 
 不开网关，小维助手照常可用。选用网关时如果它停了，助手会告诉你，不会自己换成其他服务商。
+
+**用过 WeiAssist Gateway 应用？** 它已由 Termux 中的 magpie 取代。卸载它，按上面的步骤设置网关，并在控制台重新登录；小维助手会在同一个地址找到它。
 
 ## 语音输入
 
@@ -122,7 +124,8 @@ AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Ter
 
 ![小维助手的四个界面：DeepSeek Harness 会话里三个子智能体并行调研；全部完成后汇总成一张对比表；设置里的 AI 引擎选择（Pi 或 DeepSeek Harness）；以及它用 Go 写好、测试通过并在 tmux 里运行的 Web 服务](docs/images/showcase.png)
 
-- **多家 AI 服务：** OpenAI、Anthropic、Google、DeepSeek、OpenRouter、xAI、Moonshot、Mistral、OpenCode，以及任何兼容 OpenAI 的服务（Ollama、vLLM、LM Studio 等）。
+- **三个 AI 引擎：** 内置的 Pi，或在 Termux 中运行的 DeepSeek Harness 和 Google 的 Antigravity，都有同样的手机工具和安全检查（[详见](#ai-引擎)）。
+- **多家 AI 服务：** Pi 支持的所有聊天模型服务商（OpenAI、Anthropic、Google、DeepSeek、OpenRouter、Amazon Bedrock、Azure 等 30 多家），以及任何兼容 OpenAI 的服务（Ollama、vLLM、LM Studio 等）。用 Antigravity 时，是你 Google 账号的模型。
 - **手机上的 AI 网关：** 有了 Termux 中的 magpie，你的订阅和密钥通过同一个 API 服务所有引擎、其他应用和局域网（[详见](#ai-网关magpie)）。
 - **照片和文件：** 发给它图片、PDF 和文档；它也会把做好的文件发回给你。
 - **手机上的 Linux：** 有了 Termux，它能上网查资料、分析数据、构建和运行代码，长任务在 `tmux` 里持续运行。
@@ -134,7 +137,7 @@ AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Ter
 ## 隐私与安全
 
 - 小维助手没有服务器。你的消息、附件、命令输出，以及手机任务中相关的屏幕内容，只会发给你选择的 AI 服务。密码输入框的内容永远不会发出。
-- 登录信息只保存在手机上，用 Android Keystore 加密。DeepSeek Harness 通过应用访问你的 AI 服务，自己不持有任何密钥。
+- 登录信息只保存在手机上，用 Android Keystore 加密。DeepSeek Harness 通过应用访问你的 AI 服务，自己不持有任何密钥。Antigravity 的 Google 登录由它自己保存在 Termux 中。
 - 无论用哪个引擎，发送、支付、删除这类操作前都会先问你；随时可以停止。
 - AI 网关（magpie）的登录保存在 Termux 中，Termux 里的其他程序可以读取；小维助手不会把自己的密钥复制过去。手机上的任何应用都能不带密钥使用网关；其他设备需要网关密钥。
 
@@ -170,4 +173,4 @@ cd dsh-host && npm test          # dsh 桥接测试；设置 DSH_RUN 和 DSH_HOM
 
 [Apache License 2.0](LICENSE)。附带的第三方软件见 [NOTICE](NOTICE)。
 
-感谢 [Pi](https://github.com/earendil-works/pi)（MIT，Mario Zechner）、[magpie](https://github.com/yetone/magpie)（MIT，yetone；按需安装到 Termux，不随应用附带）、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT，DeepSeek；按需安装到 Termux，不随应用附带）和 [Termux](https://termux.dev)。产品名称和标志归其各自所有者；小维助手与任何 AI 服务商均无关联。
+感谢 [Pi](https://github.com/earendil-works/pi)（MIT，Mario Zechner）、[magpie](https://github.com/yetone/magpie)（MIT，yetone；按需安装到 Termux，不随应用附带）、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT，DeepSeek；按需安装到 Termux，不随应用附带）、Google 的 [Antigravity CLI](https://antigravity.google)（按需安装到 Termux，不随应用附带）和 [Termux](https://termux.dev)。产品名称和标志归其各自所有者；小维助手与任何 AI 服务商均无关联。

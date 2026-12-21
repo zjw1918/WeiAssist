@@ -81,7 +81,8 @@ subscriptions, routing and format translation in one place, on the phone. magpie
 
 - **One switch for both engines.** In WeiAssist, **AI providers → AI providers from** picks **WeiAssist** (the
   providers you set up in the app) or **Gateway**. With Gateway, Pi and DeepSeek Harness both send every request to
-  it. Switch back any time; each side keeps its own provider and model.
+  it. Switch back any time; each side keeps its own provider and model. Antigravity doesn't use the gateway: it
+  brings its own Google account, and conversations started with it stay with it.
 - **Your subscriptions, everywhere.** Sign in once in the gateway's console (ChatGPT and more, or API keys): the
   assistant, the other apps on your phone and the devices on your network all use the same accounts.
 - **Each model in its own format.** A model the gateway serves natively in Anthropic's Messages or OpenAI's
@@ -104,6 +105,9 @@ and sign-ins are kept in Termux (`~/.config/magpie`), where other programs in Te
 
 WeiAssist works without it. If the gateway stops while it is chosen, the assistant says so and doesn't switch to
 other providers by itself.
+
+**Used the WeiAssist Gateway app?** It is replaced by magpie in Termux. Uninstall it, set the gateway up as above and
+sign in again in the console; WeiAssist finds it at the same address.
 
 ## Voice input
 
@@ -163,8 +167,10 @@ It understands voice messages too, if you run the voice server on your own Apple
 
 ![Four WeiAssist screens: a DeepSeek Harness session with three subagents researching in parallel; its answer once they are done, one comparison table; Settings with the AI engine choice, Pi or DeepSeek Harness; and a Go web service it wrote, tested and left running in tmux](docs/images/showcase.png)
 
+- **Three AI engines:** Pi built in, or DeepSeek Harness or Google's Antigravity in Termux, all with the same phone
+  tools and safety checks ([more](#ai-engines)).
 - **Many providers:** every provider Pi has with chat models (OpenAI, Anthropic, Google, DeepSeek, OpenRouter, Amazon Bedrock, Azure and over 30 more), and any
-  OpenAI-compatible server (Ollama, vLLM, LM Studio…).
+  OpenAI-compatible server (Ollama, vLLM, LM Studio…). With Antigravity, the models of your Google account.
 - **An AI gateway on the phone:** with magpie in Termux, your subscriptions and keys serve every engine, your other
   apps and your network through one API ([more](#ai-gateway-magpie)).
 - **Steer long tasks while they run:** a message reaches the model at its next step. If that step is a long command
@@ -184,7 +190,7 @@ It understands voice messages too, if you run the voice server on your own Apple
 - WeiAssist has no servers. Your messages, attachments, command output and, for phone tasks, the relevant screen
   go only to the AI provider you chose. Password fields are never sent.
 - Sign-ins are stored only on the phone, encrypted with the Android Keystore. DeepSeek Harness reaches your
-  provider through the app and never holds a key.
+  provider through the app and never holds a key. Antigravity keeps its own Google sign-in, in Termux.
 - Before anything like Send, Pay or Delete, it asks you, whichever engine is running. Stop works at any time.
 - The AI gateway (magpie) keeps its own sign-ins, in Termux, where other programs in Termux can read them; WeiAssist
   never copies its keys there. Any app on the phone can use the gateway without a key; other devices need a gateway
@@ -225,5 +231,6 @@ Releases are built and signed by the Release workflow when a version tag is push
 Thanks to [Pi](https://github.com/earendil-works/pi) (MIT, Mario Zechner), [magpie](https://github.com/yetone/magpie)
 (MIT, yetone; installed in Termux on request, not bundled),
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT, DeepSeek; installed in Termux on request,
-not bundled) and [Termux](https://termux.dev). Product names and logos are trademarks of their owners; WeiAssist is
+not bundled), Google's [Antigravity CLI](https://antigravity.google) (installed in Termux on request, not bundled)
+and [Termux](https://termux.dev). Product names and logos are trademarks of their owners; WeiAssist is
 not affiliated with any AI provider.
