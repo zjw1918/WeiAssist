@@ -118,6 +118,9 @@ private fun structured(text: String) =
 /** A short reply without a table or code: a remark on a late result, not a report. */
 private fun remark(text: String) = text.length < 300 && !text.contains("```") && text.lines().none { it.trimStart().startsWith("|") }
 
+/** A bare acknowledgement ("Understood.", "Noted.", "明白。"): what the agent says to a notice that brought nothing new. */
+private fun acknowledgement(text: String) = text.trim().let { it.length < 16 && '\n' !in it }
+
 fun chatBlocks(items: List<ChatItem>, busy: Boolean): List<ChatBlock> {
     val out = mutableListOf<ChatBlock>()
     var start = -1
@@ -148,10 +151,15 @@ fun chatBlocks(items: List<ChatItem>, busy: Boolean): List<ChatBlock> {
             // While it still runs, the report is being written: only what came after the latest result can be it.
             val from = if (live) maxOf(started, turn.indexOfLast { it is ChatItem.Trigger }) else started
             val replies = (from + 1 until turn.size).filter { turn[it] is ChatItem.Assistant }
-            replies.maxWithOrNull(compareBy({ !remark((turn[it] as ChatItem.Assistant).text) && structured((turn[it] as ChatItem.Assistant).text) },
-                { (turn[it] as ChatItem.Assistant).text.length }))?.let { report ->
+            val text = { i: Int -> (turn[i] as ChatItem.Assistant).text }
+            replies.maxWithOrNull(compareBy({ !remark(text(it)) && structured(text(it)) }, { text(it).length }))?.let { report ->
                 said.clear()
-                said += replies.filter { it >= report }
+                // After the report, subagents may still message it (follow-ups, cross-checks, their ends), and it
+                // answers each one: those short updates stay in the process. The answer keeps the report, any later
+                // report, and its last word when that says something ("Zig stopped as asked."), not a bare "Understood.".
+                said += replies.filter { i ->
+                    i == report || (i > report && (!remark(text(i)) || (i == replies.last() && !acknowledgement(text(i)))))
+                }
             }
         }
         // Runs saved before subagents had sections: one its subagents woke ends with the agent's reply to the last

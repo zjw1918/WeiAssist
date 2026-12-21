@@ -118,6 +118,29 @@ class ChatFilesTest {
         assertEquals(listOf(spawn, rust, zig, running, rustIn, goNote, stop, zigStopped), turn.process)
     }
 
+    @Test fun `messages after the report and bare acknowledgements stay in the process`() {
+        val one = ChatItem.Subagent("c1", "Investigate", outcome = "done")
+        val two = ChatItem.Subagent("c2", "Research", outcome = "done")
+        val msg = { from: String -> ChatItem.Trigger("agent-message", "Agent $from sent a message: …", from) }
+        val end = { from: String -> ChatItem.Trigger("subagent-settled", "Background subagent $from finished.", from) }
+        val report = ChatItem.Assistant("The research subagent found:\n\n- No agents named herdr or rex are present.\n- No executables either.")
+        val noted = ChatItem.Assistant("Noted. The follow-up confirms there is still no herdr or rex agent.")
+        val confirmed = ChatItem.Assistant("Confirmed: herdr and rex are unavailable.")
+        val understood = { ChatItem.Assistant("Understood.") }
+        val received = ChatItem.Assistant("Final report received. It confirms that herdr and rex do not exist here.")
+        val first = understood(); val last = understood()
+        val items = listOf(ChatItem.User("research"), spawn, one, two, msg("c2"), report, msg("c1"), noted, msg("c2"), confirmed,
+            end("c1"), first, msg("c2"), received, end("c2"), last, ChatItem.Stats(RunStats(0)))
+        val turn = chatBlocks(items, busy = false).last() as ChatBlock.Turn
+        assertEquals(listOf(report), turn.answer)
+        assertTrue(listOf(noted, confirmed, received).all { it in turn.process })
+        assertEquals(2, turn.process.count { it == ChatItem.Assistant("Understood.") })
+        // The last word stays when it says something.
+        val stopped = ChatItem.Assistant("Zig stopped as asked.")
+        val kept = chatBlocks(items.dropLast(2) + stopped + ChatItem.Stats(RunStats(0)), busy = false).last() as ChatBlock.Turn
+        assertEquals(listOf(report, stopped), kept.answer)
+    }
+
     @Test fun `a finished subagent run is one turn, ending with the report and the remark after it`() {
         val blocks = chatBlocks(subagentRun + ChatItem.Stats(RunStats(0, steps = 2)), busy = false)
         assertEquals(listOf("Message", "Turn"), blocks.map { it.javaClass.simpleName })
