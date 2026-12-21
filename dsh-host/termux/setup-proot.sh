@@ -9,7 +9,7 @@
 #   bash setup-proot.sh <materials folder> [stamp]
 # The materials folder holds the bridge (index.js, package.json), the profile patch (cordis.patch.yml) and this script.
 # Optional env: DSH_VERSION (default DSH_TESTED: the version this app's bridge and profile patch were tested with; a
-# version or an npm dist-tag such as latest), NODE_VERSION (default v24.13.0), NODE_MIRROR (default https://nodejs.org/dist; e.g.
+# version or an npm dist-tag such as latest), NODE_VERSION (default v24.24.0), NODE_MIRROR (default https://nodejs.org/dist; e.g.
 # https://npmmirror.com/mirrors/node), NPM_REGISTRY (e.g. https://registry.npmmirror.com).
 #
 # Ubuntu sees Termux's home as /root (--termux-home), so everything lives in ~/.weiassist-dsh/linux:
@@ -24,7 +24,7 @@ set -euo pipefail
 # The app reads this line (DshSetup.testedVersion): keep it one line, a plain version.
 DSH_TESTED="0.2.2-rc.5"
 DSH_VERSION="${DSH_VERSION:-$DSH_TESTED}"
-NODE_VERSION="${NODE_VERSION:-v24.13.0}"
+NODE_VERSION="${NODE_VERSION:-v24.24.0}"
 NODE_MIRROR="${NODE_MIRROR:-https://nodejs.org/dist}"
 NPM_REGISTRY="${NPM_REGISTRY:-}"
 d="$HOME/.weiassist-dsh"
@@ -107,6 +107,12 @@ if ! proot-distro login ubuntu -- true > /dev/null 2>&1; then
 	fi
 fi
 proot-distro login ubuntu -- sh -c '. /etc/os-release && echo "$PRETTY_NAME"'
+# Ubuntu looks names up with glibc, which asks for IPv4 and IPv6 addresses together and fails the whole lookup
+# (EAI_AGAIN) when the IPv6 query is refused, as some routers and DNS-intercepting proxies do; Android's own resolver
+# copes, so the rest of the phone works. npm then falls back to its stale cache and reports a real version as
+# "No matching version found". IPv4 addresses reach everything here (IPv6-only networks translate them), so ask only
+# for those.
+proot-distro login ubuntu -- sh -c 'grep -q "no-aaaa" /etc/resolv.conf 2> /dev/null || echo "options no-aaaa" >> /etc/resolv.conf'
 
 in_ubuntu() { proot-distro login ubuntu --termux-home -- env NODE_VERSION="$NODE_VERSION" NODE_MIRROR="$NODE_MIRROR" NPM_REGISTRY="$NPM_REGISTRY" DSH_VERSION="$DSH_VERSION" DEBIAN_FRONTEND=noninteractive bash -euo pipefail -c "$1"; }
 
@@ -130,6 +136,10 @@ in_ubuntu '
 	cd /root/.weiassist-dsh/linux/run
 	[ -f package.json ] || echo "{\"name\":\"weiassist-dsh\",\"private\":true,\"type\":\"module\"}" > package.json
 	[ -z "$NPM_REGISTRY" ] || npm config set registry "$NPM_REGISTRY"
+	# npm answers from its cache when the registry can'"'"'t be reached, and then calls a new version missing: check first.
+	registry="$(npm config get registry)"
+	node -e "fetch(process.argv[1]).then(r => process.exit(r.status < 500 ? 0 : 1), e => { console.error(String(e.cause?.code ?? e.message)); process.exit(1) })" "${registry%/}/-/ping" \
+		|| { echo "Ubuntu can'"'"'t reach $registry (network or DNS)."; exit 7; }
 	want="$DSH_VERSION"
 	# A dist-tag (latest, next): the version it names now.
 	case "$want" in [0-9]*) ;; *) want="$(npm view "@deepseek-ai/dsh@$want" version | tail -1)"; echo "$DSH_VERSION is $want" ;; esac
