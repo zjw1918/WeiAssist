@@ -55,8 +55,8 @@ fun WelcomeScreen(
         }
         error?.let { Text(stringResource(R.string.last_error, it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         ConnectPicker(providers, step, onStep, onPick, onCustom) {
-            // Gateway installed and serving: use its providers instead of signing in here.
-            if (rememberGatewayStatus() == GatewayStatus.Serving) {
+            // The AI gateway serving: use its providers instead of signing in here.
+            if (rememberGatewayServing()) {
                 val scope = androidx.compose.runtime.rememberCoroutineScope()
                 var problem by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
                 GroupDivider()

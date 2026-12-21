@@ -51,6 +51,8 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
     var dshSetup by rememberSaveable { mutableStateOf(false) }
     // Likewise Antigravity's.
     var agySetup by rememberSaveable { mutableStateOf(false) }
+    // Likewise the AI gateway's.
+    var gatewaySetup by rememberSaveable { mutableStateOf(false) }
     // Likewise Linux commands' (Termux) setup screen.
     var termuxSetup by rememberSaveable { mutableStateOf(false) }
     val termux = vm.termux
@@ -62,6 +64,11 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
     val agy = vm.agySetup
     if (agySetup && termux != null && agy != null) {
         AgySetupScreen(vm, termux, agy) { agySetup = false }
+        return
+    }
+    val magpie = vm.magpieSetup
+    if (gatewaySetup && termux != null && magpie != null) {
+        GatewaySetupScreen(vm, termux, magpie) { gatewaySetup = false }
         return
     }
     if (termuxSetup && termux != null) {
@@ -111,7 +118,7 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
             EngineSection(vm, s, openDshSetup = { dshSetup = true }, openAgySetup = { agySetup = true })
 
             SectionHeader(stringResource(R.string.gateway_title))
-            Group { Column(Modifier.padding(GroupContentPadding)) { GatewaySection() } }
+            GatewaySection(vm) { gatewaySetup = true }
 
             SectionHeader(stringResource(R.string.shell_title))
             Group { Column(Modifier.padding(GroupContentPadding)) { ShellSection() } }

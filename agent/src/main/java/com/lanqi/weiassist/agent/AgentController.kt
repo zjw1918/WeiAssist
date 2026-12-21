@@ -47,6 +47,8 @@ class AgentController(context: Context) {
     )
     /** Installs Google's Antigravity CLI in Termux (Settings → AI engine) and signs it in (AI providers). */
     val agySetup = AgySetup(appContext, termux, scope)
+    /** The AI gateway: magpie, installed, updated and run in Termux (Settings → AI gateway). */
+    val magpieSetup = MagpieSetup(appContext, termux, scope)
     /** Antigravity (agy), run in Termux: its own account and models, so nothing of Pi's providers goes to it. */
     private val agy = com.lanqi.weiassist.agy.AgyEngine(
         launch = { port, secret -> termux.launchAgy(port, secret) },
@@ -378,7 +380,12 @@ class AgentController(context: Context) {
             // Just after the app (re)starts, Termux may not answer yet (it starts, or the system froze it): ask again.
             if (termux.installed()) for (attempt in 1..3) {
                 val r = runCatching { dshSetup.readiness() }.getOrNull()
-                if (r !is DshSetup.Readiness.Termux && r != null) { if (r == DshSetup.Readiness.Outdated) dshSetup.updateIfOutdated(); break }
+                if (r !is DshSetup.Readiness.Termux && r != null) {
+                    if (r == DshSetup.Readiness.Outdated) dshSetup.updateIfOutdated()
+                    // The AI gateway, if the user left it on and it isn't running (the phone restarted, say).
+                    launch { runCatching { magpieSetup.autoStart() }.onFailure { android.util.Log.w("MagpieSetup", "autostart: ${it.message}") } }
+                    break
+                }
                 kotlinx.coroutines.delay(10_000)
             }
             if (cores.defaultId == com.lanqi.weiassist.agy.AgyEngine.ID) {
@@ -841,6 +848,12 @@ class AgentController(context: Context) {
 
     /** Ask Antigravity for its models and the thinking levels of [model]: also tells whether it is signed in. */
     suspend fun agyOptions(model: String? = agySetup.choice.value.model) = agy.options(model)
+
+    /** Install or update the AI gateway (magpie); `magpie update` restarts a running one into the new version itself. */
+    fun installMagpie() = magpieSetup.install()
+
+    /** Turn the AI gateway on or off; null, or why it could not. */
+    suspend fun setGatewayOn(on: Boolean): String? = magpieSetup.setEnabled(on)
 
     /** Install or update Antigravity; one that runs now starts anew with it. */
     fun installAgy() = agySetup.install(after = agy::restart)

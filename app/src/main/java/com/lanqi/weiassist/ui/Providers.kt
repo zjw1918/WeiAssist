@@ -47,7 +47,6 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
     // The custom-provider form: "" = adding one, else the id being edited.
     var customForm by rememberSaveable { mutableStateOf<String?>(null) }
     val customs by vm.customProviders.collectAsStateWithLifecycle()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     customForm?.let { id ->
         // Home's scaffold leaves the insets to each tab (contentWindowInsets = 0): keep clear of the status bar.
         Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp)) {
@@ -86,7 +85,7 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                     GroupRow(
                         title = stringResource(R.string.source_gateway), icon = R.drawable.ic_sparkle,
                         description = stringResource(R.string.gateway_manage, s.gateway?.models?.size ?: 0),
-                        onClick = { openGateway(ctx) },
+                        onClick = { vm.openGatewayConsole() },
                     )
                 }
             } else {

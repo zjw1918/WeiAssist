@@ -55,7 +55,7 @@ data class AgentState(
     val signIn: SignInState = SignInState(),
     val modelId: String = "",
     val thinkingLevel: String = "medium",
-    /** Where the providers come from: WeiAssist's own, or the Gateway app (see [ProviderSource]). */
+    /** Where the providers come from: WeiAssist's own, or the AI gateway (see [ProviderSource]). */
     val source: ProviderSource = ProviderSource.WeiAssist,
     /** The gateway as Pi has it (its models), once WeiAssist has listed them; null before. */
     val gateway: ProviderInfo? = null,

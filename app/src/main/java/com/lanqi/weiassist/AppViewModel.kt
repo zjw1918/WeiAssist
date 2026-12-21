@@ -222,6 +222,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun openUrl(url: String) { controller.value?.openUrl(url) }
 
+    /** The AI gateway (magpie in Termux), for its setup screen. */
+    val magpieSetup get() = controller.value?.magpieSetup
+    fun installMagpie() { controller.value?.installMagpie() }
+    /** Turn the AI gateway on or off; null, or why it could not. */
+    suspend fun setGatewayOn(on: Boolean): String? {
+        val c = controller.value ?: return "The agent is not running."
+        return c.setGatewayOn(on)
+    }
+    /** Open the gateway's console (its providers, sign-ins and keys) in the browser. */
+    fun openGatewayConsole() { magpieSetup?.let { openUrl(it.consoleUrl) } }
+
     fun setMock(on: Boolean) { useMock = on; controller.value?.mockBaseUrl = if (on) MOCK_BASE_URL else null }
 
     /** Enabled in system settings: true at once on launch, before the service has (re)connected. */
@@ -271,7 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun describeCustomModels(ids: List<String>) =
         controller.value?.describeCustomModels(ids) ?: ids.map { com.lanqi.weiassist.agent.CustomModel(it) }
     fun selectThinking(level: String) = withAgent { selectThinking(level) }
-    /** Take the AI providers from [source] (WeiAssist's own, or the Gateway app); the problem to show, or null. */
+    /** Take the AI providers from [source] (WeiAssist's own, or the AI gateway); the problem to show, or null. */
     suspend fun selectSource(source: com.lanqi.weiassist.agent.ProviderSource): String? = controller.value?.selectSource(source)
     /** List the gateway's models again, while it is the source. */
     suspend fun refreshGateway() { controller.value?.refreshGateway() }

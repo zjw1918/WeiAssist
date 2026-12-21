@@ -9,11 +9,6 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- WeiAssist Gateway, the optional AI gateway app: Settings says whether it is installed (GatewayCard). -->
-    <queries>
-        <package android:name="com.lanqi.weiassist.gateway" />
-    </queries>
-
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

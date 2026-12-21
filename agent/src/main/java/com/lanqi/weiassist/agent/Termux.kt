@@ -767,10 +767,11 @@ class Termux(context: Context) {
             exit 0
         """.trimIndent()
 
-        private val PRELUDE = """
+        internal val PRELUDE = """
             sync_lock() {
               f="${'$'}{HOME}/sessions/.wakelock"; live=
-              for s in "${'$'}{HOME}"/sessions/*/.tmux/tmux-*/default; do
+              # The AI gateway (MagpieSetup) holds the lock too while it runs.
+              for s in "${'$'}{HOME}"/sessions/*/.tmux/tmux-*/default "${'$'}{HOME}"/.weiassist-magpie/.tmux/tmux-*/default; do
                 [ -S "${'$'}{s}" ] && tmux -S "${'$'}{s}" has-session 2> /dev/null && { live=1; break; }
               done
               if [ -n "${'$'}{live}" ]; then termux-wake-lock; touch "${'$'}{f}"
