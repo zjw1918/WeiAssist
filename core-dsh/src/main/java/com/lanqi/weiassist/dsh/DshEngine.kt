@@ -55,7 +55,7 @@ class DshEngine(
      */
     private val routes: suspend () -> JSONArray = { JSONArray() },
     /**
-     * The key for routes that go straight to their server ("direct": the Gateway app on loopback, which needs no key
+     * The key for routes that go straight to their server ("direct": the AI gateway on loopback, which needs no key
      * of WeiAssist's): set in dsh's environment, so it is the only key dsh holds. Null: no direct routes.
      */
     private val directKey: String? = null,
@@ -203,7 +203,7 @@ class DshEngine(
     /**
      * dsh's model routes: every provider the app can use, and in dev mode the mock server (standing in for the
      * session's model), through the key proxy (`<proxy>/<route>`, the proxy's token as the key); a route with
-     * "direct" (the Gateway app) straight to that address, with [directKey].
+     * "direct" (the AI gateway) straight to that address, with [directKey].
      */
     private suspend fun routeProfiles(config: SessionConfig): JSONObject {
         val p = proxy ?: return JSONObject()

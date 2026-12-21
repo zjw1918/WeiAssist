@@ -25,8 +25,6 @@ jobs:
       EXPECTED_CERT: a4252ad1ebca49b6d011929fc951b0f4e6b0a59d400d831843bc516d7a8f6220
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true # magpie/upstream: the AI gateway's source
       - uses: actions/setup-node@v7 # Gradle builds the Pi bundle with npm
         with:
           node-version-file: .nvmrc
@@ -36,10 +34,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      - uses: actions/setup-go@v6 # Gradle builds the AI gateway (magpie) with Go
-        with:
-          go-version-file: magpie/upstream/go.mod
-          cache-dependency-path: magpie/upstream/go.sum
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true # a release must not depend on, or write to, a tag's own cache
@@ -94,31 +88,12 @@ jobs:
           cp "${apk}" "WeiAssist-${{ steps.version.outputs.name }}.apk"
           sha256sum "WeiAssist-${{ steps.version.outputs.name }}.apk" > "WeiAssist-${{ steps.version.outputs.name }}.apk.sha256"
 
-      # WeiAssist Gateway, the optional AI gateway app (magpie), built by the same assembleRelease and signed with
-      # the same key. WeiAssist itself must not carry the gateway.
-      - name: Check the gateway APK
-        run: |
-          set -o pipefail
-          unzip -l app/build/outputs/apk/release/app-release.apk > app-files.txt
-          if grep -q libmagpie.so app-files.txt; then echo "::error::WeiAssist's APK has the gateway in it"; exit 1; fi
-          apk=gateway/build/outputs/apk/release/gateway-release.apk
-          unzip -l "${apk}" > gateway-files.txt
-          grep -q 'lib/arm64-v8a/libmagpie.so' gateway-files.txt || { echo "::error::the gateway APK has no gateway"; exit 1; }
-          bt="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -1)"
-          "${bt}/apksigner" verify --print-certs "${apk}" 2> /dev/null > apksigner-gateway.txt
-          cert=$(grep -i -m1 'certificate SHA-256 digest' apksigner-gateway.txt | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')
-          [ "${cert}" = "${EXPECTED_CERT}" ] || { echo "::error::gateway APK signed with ${cert:-nothing}, expected ${EXPECTED_CERT}"; exit 1; }
-          cp "${apk}" "Gateway-${{ steps.version.outputs.name }}.apk"
-          sha256sum "Gateway-${{ steps.version.outputs.name }}.apk" > "Gateway-${{ steps.version.outputs.name }}.apk.sha256"
-
       - name: Keep the dry-run APK
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v7
         with:
           name: weiassist-release-dryrun
-          path: |
-            WeiAssist-*.apk*
-            Gateway-*.apk*
+          path: WeiAssist-*.apk*
           retention-days: 3
 
       - name: Remove the key
@@ -133,7 +108,5 @@ jobs:
           gh release create "${GITHUB_REF_NAME}"
           "WeiAssist-${{ steps.version.outputs.name }}.apk"
           "WeiAssist-${{ steps.version.outputs.name }}.apk.sha256"
-          "Gateway-${{ steps.version.outputs.name }}.apk"
-          "Gateway-${{ steps.version.outputs.name }}.apk.sha256"
           --title "WeiAssist ${{ steps.version.outputs.name }}"
           --generate-notes --verify-tag ${{ steps.version.outputs.prerelease }}

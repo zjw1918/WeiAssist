@@ -167,7 +167,7 @@ class DshEngineTest {
         e.destroy()
     }
 
-    @Test fun `a direct route (the Gateway app) goes straight to its address with the direct key, not through the proxy`() = runBlocking {
+    @Test fun `a direct route (the AI gateway) goes straight to its address with the direct key, not through the proxy`() = runBlocking {
         var dsh: FakeDsh? = null
         var env: Map<String, String> = emptyMap()
         val e = DshEngine(

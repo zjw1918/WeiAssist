@@ -211,7 +211,7 @@ entry in the registry.
   route is the proxy's token. The proxy refuses a request without the token, reaches only the app's routes, puts
   the key in place of the token in whatever header carries it, and streams the answer back. Whoever reads the token
   can still spend through the proxy while the app runs, but never learns a key.
-- **With Gateway as the source** (below), dsh's one route is the Gateway app itself, reached directly
+- **With Gateway as the source** (below), dsh's one route is the AI gateway itself, reached directly
   (`http://127.0.0.1:3425/v1`, key `WEIASSIST_DIRECT_KEY`): the proxy carries nothing, since no key of the app's is
   involved.
 - **The same providers as Pi, no settings of its own.** Before setting a session up, `DshEngine` asks Pi for the
@@ -475,8 +475,8 @@ back by itself (the other side has other models, accounts and bills, and a switc
 
 - **WeiAssist** (the default, always there): Pi's own providers, keys and sign-ins. Pi calls them; dsh reaches them
   through the key proxy.
-- **Gateway** (optional): the Gateway app (magpie, `:gateway`) on this phone serves every model, and every engine
-  goes straight to it on loopback. Its providers and sign-ins are its own, managed in its console; WeiAssist copies
+- **Gateway** (optional): the AI gateway (magpie in Termux, [below](#the-ai-gateway-magpie-in-termux)) on this phone
+  serves every model, and every engine goes straight to it on loopback. Its providers and sign-ins are its own, managed in its console; WeiAssist copies
   no key there. Pi has it as one provider (`weiassist-gateway`, never listed among WeiAssist's), with the models it
   lists (`AgentController.refreshGateway`, again each time the tab opens while it serves). It can be chosen only
   while it serves models; each side keeps its own provider and model for when the user switches back.
@@ -488,3 +488,24 @@ back by itself (the other side has other models, accounts and bills, and a switc
   levels. A route speaks one format, so dsh gets the gateway as one route per format (`<id>--<api>`, each with its
   own address), and a session goes on the one its model is on.
 
+## The AI gateway (magpie in Termux)
+
+`MagpieSetup` sets up [magpie](https://github.com/yetone/magpie) in Termux, the way `AgySetup` sets up agy.
+WeiAssist carries none of it.
+
+- **Install and update:** magpie's own installer (`usemagpie.ai/install.sh`, which checks the file against the
+  release's SHA-256) puts its official Android build (`magpie-cli-android-arm64`) in `$PREFIX/bin/magpie`.
+  **Update** runs `magpie update`. magpie also updates itself while it serves (its own auto-update, left on).
+  Upstream's build resolves names through netd (`/dev/socket/dnsproxyd`) since v0.1.5672, so no cgo build of
+  ours is needed.
+- **Running:** `~/.weiassist-magpie/run.sh`, written at each start, runs `magpie serve --web=127.0.0.1:3430` in a
+  loop with `MAGPIE_ADDR=0.0.0.0:3425` and the console key (`MAGPIE_WEB_KEY`, made once and kept in the app's
+  Keystore-sealed store). The loop restarts it 3 s after it ends: an update's restart into the new version ends the
+  process. It runs in the tmux session `magpie` (`TMUX_TMPDIR=~/.weiassist-magpie/.tmux`) and doesn't end with the
+  app (the watcher leaves it alone): it is a server for the phone and its network. Termux's wake lock is held while
+  it runs (`Termux.PRELUDE`'s `sync_lock` counts it).
+- **After a restart:** `~/.termux/boot/weiassist-magpie` starts it with Termux:Boot; without that, the app starts it
+  when it starts (`MagpieSetup.autoStart`, once Termux answers), if the user left it on. Phones that block
+  auto-launch (ColorOS) keep the app from waking a stopped Termux until Termux is opened.
+- **Trust:** magpie keeps its keys and sign-ins in `~/.config/magpie`, readable by everything in Termux, as agy's and
+  dsh's are. The gateway on `0.0.0.0:3425` asks other devices for a gateway key; the console is on loopback only.
