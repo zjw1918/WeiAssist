@@ -22,7 +22,7 @@
 set -euo pipefail
 
 # The app reads this line (DshSetup.testedVersion): keep it one line, a plain version.
-DSH_TESTED="0.2.2-rc.5"
+DSH_TESTED="0.3.0-rc.4"
 DSH_VERSION="${DSH_VERSION:-$DSH_TESTED}"
 NODE_VERSION="${NODE_VERSION:-v24.24.0}"
 NODE_MIRROR="${NODE_MIRROR:-https://nodejs.org/dist}"

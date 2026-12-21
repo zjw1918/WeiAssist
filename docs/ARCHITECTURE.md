@@ -123,7 +123,7 @@ entry in the registry.
 
 ### DeepSeek Harness (prototype)
 
-`:core-dsh` (`DshEngine`) runs [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.2.2-rc.5
+`:core-dsh` (`DshEngine`) runs [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 0.3.0-rc.4
 (dsh). Settings → AI engine sets it up and chooses it; debug builds can also choose it with `--es core dsh`.
 
 ```
@@ -132,7 +132,7 @@ entry in the registry.
    └──────────▶ tmux "dsh": proot-distro login ubuntu -- env <port, secret, keys> node dsh --profile weiassist
 ```
 
-- **Why Ubuntu:** dsh needs Node ≥ 24.9 and native modules (its plugin loader's `node-addon-require-builtin`, the
+- **Why Ubuntu:** dsh needs Node ^24.22.3 (0.3.0) and native modules (its plugin loader's `node-addon-require-builtin`, the
   file locks of `node-addon-system`) that are published only for macOS, Windows and Linux. Termux's own Node is
   `android`, so dsh can't boot there. In Ubuntu (proot) Node is `linux-arm64` and the published binaries load.
   Ubuntu, Node 24 and dsh's ~950 MB of packages are installed by `dsh-host/termux/setup-proot.sh`.
