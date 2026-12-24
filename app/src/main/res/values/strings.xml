@@ -638,6 +638,8 @@
     <string name="ws_settings_title">Agent workspaces (beta)</string>
     <string name="ws_enable">Agent workspaces</string>
     <string name="ws_enable_hint">Run coding agents and shells side by side in Termux, each in its own terminal, in a tab of their own.</string>
+    <string name="ws_phone">Let agents use the phone</string>
+    <string name="ws_phone_hint">They ask WeiAssist\'s assistant, which does it in a phone session you can watch and stop. It still asks you before Send, Pay or Delete.</string>
     <string name="ws_end_with_app">End them with WeiAssist</string>
     <string name="ws_end_with_app_hint">Off: they keep running when you close WeiAssist.</string>
     <string name="ws_trust_note">They all run as Termux, so each can read the files and sign-ins of the others.</string>

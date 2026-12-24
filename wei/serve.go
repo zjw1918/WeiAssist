@@ -39,6 +39,7 @@ type server struct {
 	workspaces  []*Workspace
 	messages    []*Message
 	lastMessage int
+	phones      int               // apps connected that take what agents ask the phone
 	between     map[[2]string]int // messages between two panes since the user last typed to one of them
 }
 
@@ -174,7 +175,7 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.mu.Unlock()
 		_ = send(c, a)
 	case "events":
-		s.events(c)
+		s.events(c, q.Phone)
 	case "new":
 		id, err := s.open(q)
 		s.say(c, Answer{Pane: id}, err)
@@ -193,6 +194,8 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.say(c, Answer{Workspace: q.Workspace}, s.closeWorkspace(q.Workspace))
 	case "ask", "send":
 		s.ask(c, r, q)
+	case "phone-take", "phone-answer":
+		s.say(c, Answer{}, s.phoneDid(q))
 	case "reply":
 		s.say(c, Answer{}, s.withPane(q.From, q.From, func(p *Pane) error { return s.reply(p, q.Text) }))
 	case "type":
@@ -272,7 +275,7 @@ func (s *server) snapshot() Answer { // locked
 	for _, m := range s.messages {
 		a.Messages = append(a.Messages, m.short())
 	}
-	a.Agents = installed()
+	a.Agents, a.Phone = installed(), s.phones > 0
 	return a
 }
 
@@ -646,6 +649,13 @@ func (s *server) withPane(from, name string, do func(*Pane) error) error {
 func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
 	s.mu.Lock()
 	to, from := s.lookup(q.Pane, q.From), s.find(q.From)
+	if to == nil && q.Pane == phone.ID {
+		if to = phone; from == nil || s.phones == 0 {
+			s.mu.Unlock()
+			s.say(c, Answer{}, errors.New("the phone's apps can't be used now: the user can allow it in WeiAssist → Settings → Agent workspaces, and WeiAssist has to be open"))
+			return
+		}
+	}
 	if to == nil || q.From != "" && from == nil {
 		s.mu.Unlock()
 		s.say(c, Answer{}, errNoPane)
@@ -692,6 +702,8 @@ func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
 
 func (s *server) whyQueued(to *Pane) string { // locked
 	switch {
+	case to == phone:
+		return "The phone's assistant gets it in a moment."
 	case to.draft > 0:
 		return fmt.Sprintf("The user is typing to %s; your message is delivered after that.", to.Name)
 	case to.State == "blocked":
@@ -747,7 +759,7 @@ func (s *server) freeName(name, kind string) string { // locked
 		name = kind
 	}
 	taken := func(n string) bool {
-		return slices.ContainsFunc(s.panes, func(p *Pane) bool { return p.Name == n })
+		return n == phone.Name || slices.ContainsFunc(s.panes, func(p *Pane) bool { return p.Name == n })
 	}
 	n := name
 	for i := 2; taken(n); i++ {
@@ -805,12 +817,19 @@ func (s *server) stop() {
 }
 
 // events sends the whole list, now and after every change.
-func (s *server) events(c net.Conn) {
+func (s *server) events(c net.Conn, phone bool) {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
 	s.subs[ch] = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.subs, ch); s.mu.Unlock() }()
+	if phone {
+		s.mu.Lock()
+		s.phones++
+		s.tell()
+		s.mu.Unlock()
+		defer func() { s.mu.Lock(); s.phones--; s.tell(); s.mu.Unlock() }()
+	}
 	gone := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, c); close(gone) }()
 	for {

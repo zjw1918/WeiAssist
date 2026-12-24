@@ -588,6 +588,51 @@ func TestAgentsCantTalkForever(t *testing.T) {
 	})
 }
 
+func TestAskingThePhone(t *testing.T) {
+	f := begin(t)
+	alice := f.agent("alice")
+	f.typed(alice, "wei ask|phone|open Settings")
+	f.shows(alice, "WeiAssist has to be open")
+	a, _ := call(Request{Op: "hello"})
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", a.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	b, _ := os.ReadFile(filepath.Join(home(), "state.json"))
+	var st saved
+	_ = json.Unmarshal(b, &st)
+	_ = send(c, Request{Op: "events", Token: st.Token, Phone: true})
+	f.until("the phone is there", func() bool { a, _ := call(Request{Op: "ls"}); return a.Phone })
+	f.typed(alice, "wei ask|phone|open Settings")
+	f.until("it is asked", func() bool { return f.message("phone") != nil })
+	m := f.message("phone")
+	if m.State != "queued" || m.FromName != "alice" {
+		t.Errorf("%+v", m)
+	}
+	if _, err := call(Request{Op: "phone-answer", Message: m.ID, Text: "x"}); err == nil {
+		t.Error("answered before it was taken")
+	}
+	for _, q := range []Request{{Op: "phone-take", Message: m.ID}, {Op: "phone-answer", Message: m.ID, Text: "Android 12"}} {
+		if _, err := call(q); err != nil {
+			t.Fatal(q.Op, err)
+		}
+	}
+	f.shows(alice, "ask> Android 12")
+	if _, err := call(Request{Op: "phone-answer", Message: m.ID, Text: "again"}); err == nil {
+		t.Error("answered twice")
+	}
+	// Later than she waits: as a message. And without the app there is no phone.
+	f.typed(alice, "wei ask|phone|slowly|--timeout|1")
+	f.shows(alice, "Its answer will come to you as a message")
+	m = f.message("phone")
+	_, _ = call(Request{Op: "phone-take", Message: m.ID})
+	_, _ = call(Request{Op: "phone-answer", Message: m.ID, Text: "done late"})
+	f.shows(alice, "got: [answer from the phone's assistant] done late")
+	_ = c.Close()
+	f.until("the phone is gone", func() bool { a, _ := call(Request{Op: "ls"}); return !a.Phone })
+}
+
 func TestWaitingForEachOtherIsRefused(t *testing.T) {
 	f := begin(t)
 	alice, bob := f.agent("alice"), f.agent("bob")

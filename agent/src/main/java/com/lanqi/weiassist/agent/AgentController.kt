@@ -246,6 +246,12 @@ class AgentController(context: Context) {
             .onFailure { android.util.Log.w("AgentController", "background result for ${j.session} not delivered", it) }
     }
 
+    init {
+        workspaces.phoneDesk = PhoneDesk(
+            scope, PhoneDesk.of(sessions) { appContext.getString(R.string.phone_task_title, it) }, workspaces::takeForPhone, workspaces::answerForPhone,
+        )
+    }
+
     /**
      * The commands that manage sessions (the supervisor's tools; later voice). Deleting asks the user on the
      * overlay card, which shows over any app; without the accessibility service there is no asking: no deleting.
@@ -272,7 +278,7 @@ class AgentController(context: Context) {
     }
 
     /** Talking to the assistant from Telegram: one conversation per chat (see Gateway). */
-    val gateway = Gateway(appContext, sessions, termux, scope).also { g ->
+    val gateway = Gateway(appContext, sessions, termux, workspaces, scope).also { g ->
         // /screen: the session's own display, or the phone's screen while that session is operating it.
         g.screenshot = { id ->
             when (val t = sessions.screenOf(id)) {

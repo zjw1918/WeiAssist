@@ -1,6 +1,6 @@
 # Agent workspaces: WeiAssist as an Android agent OS
 
-Status: **phases 0–3 built** on `feat/agent-os` (2026-12-24), and resuming from phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
+Status: **phases 0–3 built** on `feat/agent-os` (2026-12-24), phase 4 built but not yet tried on a real app, and part of phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
 the rest of the app.
 
 ## Goal
@@ -28,8 +28,8 @@ Sessions, the three engines, phone tasks, the supervisor, Telegram, voice and th
 |---|---|---|
 | `Home.kt` | one more tab when the feature is on | 1 |
 | `Termux.kt`, `sync_lock` | count the workspaces' tmux, as it counts magpie's | 1 |
-| `McpServer.kt` | moves out of `:core-agy` so both can use it | 4 |
-| `Gateway.kt` | "needs you" messages and `/agents` | 5 |
+| `AgentController.kt` | creates the desk that takes agents' phone tasks | 4 |
+| `Gateway.kt` | `/agents` | 5 |
 
 The embedded engines and the terminal agents are different things and both stay. An engine runs a WeiAssist chat; a
 terminal agent is the vendor's own program in its own interface, with nothing removed.
@@ -69,9 +69,9 @@ The phone is in [Phase 0](#phase-0-the-phone-trial) and [Phases 1–3](#phases-1
 │ :workspace  state, link       │◀──────────▶│              rules; the only one that writes them │
 │ :terminal   draws a terminal  │  + token   │   ├─ tmux (its own server): one window per pane   │
 │                               │            │   │    ├─ wei run ─ agy, pi, codex  (Termux)      │
-│ phone tools over MCP (phase 4)│◀───────────│   │    └─ wei run ─ proot ─ claude  (Ubuntu)      │
-│   before_tool · PhoneTools    │  per-pane  │   └─ wei …     the CLI people and agents use      │
-└───────────────────────────────┘  token     └──────────────────────────────────────────────────┘
+│ :agent      PhoneDesk: does   │            │   │    └─ wei run ─ proot ─ claude  (Ubuntu)      │
+│   what agents ask the phone   │            │   └─ wei …     the CLI people and agents use      │
+└───────────────────────────────┘            └──────────────────────────────────────────────────┘
 ```
 
 As in Rex, the server owns the work and the app is a client. If Android kills the app, the agents carry on and can still
@@ -183,10 +183,17 @@ can, in that agent. Claude Code may use `wei ls`, `ask`, `send`, `reply`, `read`
 
 ## Using the phone (phase 4)
 
-Each pane can be given WeiAssist's phone tools over MCP, off by default, switched on per pane by the user. This is the
-server agy uses today: an address and token per pane, every call through `before_tool`, then `PhoneTools`. So Send, Pay
-and Delete still ask the user, whichever agent it is. Each pane gets its own virtual screen; the limit of 3 is shared
-with phone sessions. It needs the app running, unlike the rest.
+An agent asks the phone as it asks another agent: `wei ask phone "Open the app I installed and tell me what the first screen says"`.
+`PhoneDesk` gives that to WeiAssist's own assistant in an ordinary phone session, one per agent, and sends back its answer.
+
+- **Off by default,** one switch for all agents: Settings → Agent workspaces → **Let agents use the phone**. It works while the app runs.
+- **Everything that holds for the user's phone tasks holds here,** because it is one: its own screen, watching, Pause and Stop, and the
+  question before Send, Pay or Delete. The session is called "For ann" and starts with who asked. It gets no Linux commands.
+- An agent's tasks go one after the other into the same session, so it remembers the ones before.
+- If WeiAssist was closed in the middle, the agent is told so, and nothing is done twice.
+
+The first plan was the phone tools themselves over MCP, per pane. That needs MCP settings in four different agents, a second way past
+the checks to keep right, and fills a coding agent's context with screens. It stays possible if tasks in words turn out too coarse.
 
 ## Security
 
@@ -227,8 +234,8 @@ Each ends with something usable, and the next starts only when it works on the R
 | **1. One terminal** (done) | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
 | **2. Many agents** (done) | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
 | **3. Working together** (done) | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
-| **4. The phone** | Phone tools per pane | Claude Code builds an app, opens it on its own screen and tests it |
-| **5. Everywhere** | Resume (done), Telegram, the supervisor, then other machines | |
+| **4. The phone** (built) | Agents ask WeiAssist's assistant | Claude Code builds an app, has it opened and tested. **Not tried yet**, see below |
+| **5. Everywhere** | Resume (done), `/agents` in Telegram (built), then "needs you" there, the supervisor, other machines | |
 
 Tests: `wei` in Go against a fake agent that sends the status protocol; the state and layout rules as plain JVM tests;
 the queue rules above one by one, `blocked` first.
@@ -292,3 +299,9 @@ On the same Realme, in the app, 2026-12-24:
 - **Ending tmux by force:** all panes showed as stopped; all four agents came back and knew what they had been told.
 - **Not tested:** a tablet, another phone, the first installation of Ubuntu and Claude Code from nothing, a network where npm or Docker
   Hub is blocked, and what Android does to many processes over hours.
+
+## Phase 4 on the phone
+
+2026-12-24, the same Realme: Claude Code found `phone` in `wei ls` and asked it twice; both went into one session in order, and the answers
+came back word for word. The accessibility service was off on that phone, and only the user can turn it on, so the answer was that
+it couldn't open the app. **Not tested: a task that really operates an app for an agent.**

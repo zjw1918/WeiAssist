@@ -37,6 +37,8 @@
         <item quantity="one">%1$d agent working in your workspaces</item>
         <item quantity="other">%1$d agents working in your workspaces</item>
     </plurals>
+    <!-- A phone session that works for an agent: %1$s is its name. -->
+    <string name="phone_task_title">For %1$s</string>
     <string name="notif_pane_waits">It waits for you in its terminal.</string>
     <string name="notif_pane_ended">See its terminal.</string>
     <string name="continue_task">The app was restarted while you were working on this task. Look at the screen again and continue where you left off.</string>
@@ -54,6 +56,16 @@
     <string name="tg_cmd_now">Be read now, even during a long command</string>
     <string name="tg_cmd_status">What I\'m doing now</string>
     <string name="tg_paired">Paired! This chat is now connected to %1$s on your phone.</string>
+    <string name="tg_cmd_agents">What the agents in your workspaces are doing</string>
+    <string name="tg_agents_off">Agent workspaces are off. You can turn them on in the app: Settings → Agent workspaces.</string>
+    <string name="tg_agents_unknown">The workspaces aren\'t connected. Open the Workspaces tab in the app once.</string>
+    <string name="tg_agents_none">No agents are open.</string>
+    <string name="tg_agent_ended">ended</string>
+    <string name="tg_agent_asks">asks you</string>
+    <string name="tg_agent_working">working</string>
+    <string name="tg_agent_done">done</string>
+    <string name="tg_agent_failed">failed</string>
+    <string name="tg_agent_idle">idle</string>
     <string name="tg_hello">Hi, this is %1$s on your phone.</string>
     <string name="tg_help">Send me a message and I\'ll work on it on your phone. %1$s\n\n/new – start a new conversation\n/stop – stop the current task\n/now – be read now, even during a long command: /now your message\n/status – what I\'m doing now\n/screen – see the screen I\'m working on</string>
     <string name="tg_new">New conversation started.</string>

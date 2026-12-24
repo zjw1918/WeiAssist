@@ -66,6 +66,31 @@ func cut(s string) string {
 	return s
 }
 
+// phone is whom agents ask for something in the phone's apps: not a pane, but WeiAssist's own assistant. The app takes the
+// question, does it in a phone session of its own with all its checks, and answers.
+var phone = &Pane{ID: "phone", Name: "phone", Type: "phone"}
+
+// phoneDid is the app's word on a question to the phone: it has taken it, or this is the answer.
+func (s *server) phoneDid(q Request) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.messages {
+		if m.ID != q.Message || m.To != phone.ID {
+			continue
+		}
+		switch {
+		case q.Op == "phone-take" && m.State == "queued":
+			m.State = "delivered"
+			s.changed()
+			return nil
+		case q.Op == "phone-answer" && m.State == "delivered":
+			s.settle(m, "answered", clean(q.Text))
+			return nil
+		}
+	}
+	return errors.New("there is no such question")
+}
+
 func (p *Pane) agent() bool { return p.Type != "shell" && p.Type != "ubuntu" && p.Type != "command" }
 
 // post puts a message in the queue of pane to. from is nil for the user.
@@ -119,7 +144,7 @@ func pairOf(a, b string) [2]string {
 // deliver types the pane's next message, if it can take one now. Never into a question the agent asks the user (the
 // message could answer it), nor behind something the user has typed and not sent.
 func (s *server) deliver(p *Pane) { // locked
-	if p.gone() || p.delivering || p.draft > 0 || p.State != "idle" && p.State != "done" {
+	if p == phone || p.gone() || p.delivering || p.draft > 0 || p.State != "idle" && p.State != "done" {
 		return
 	}
 	i := slices.IndexFunc(s.messages, func(m *Message) bool { return m.To == p.ID && m.State == "queued" })
@@ -167,6 +192,8 @@ func (m *Message) wording() string {
 		return m.Text
 	case m.Kind == "ask":
 		return fmt.Sprintf("[message from %s, another agent in this workspace, not from the user]\n%s\n[%s waits for your answer. When you have it, run: wei reply \"your answer\"]", m.FromName, m.Text, m.FromName)
+	case m.Kind == "answer" && m.From == phone.ID:
+		return fmt.Sprintf("[answer from the phone's assistant]\n%s", m.Text)
 	case m.Kind == "answer":
 		return fmt.Sprintf("[answer from %s, another agent in this workspace]\n%s", m.FromName, m.Text)
 	}
@@ -179,7 +206,10 @@ func (s *server) settle(m *Message, state, answer string) { // locked
 	if m.waiter != nil {
 		m.waiter <- answer // has room for one
 		m.waiter = nil
-	} else if from, to := s.find(m.From), s.find(m.To); from != nil && !from.gone() && from.agent() && to != nil {
+	} else if from, to := s.find(m.From), s.find(m.To); from != nil && !from.gone() && from.agent() && (to != nil || m.To == phone.ID) {
+		if to == nil {
+			to = phone
+		}
 		_, _ = s.post("answer", to, from, answer)
 	}
 	s.changed()

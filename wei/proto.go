@@ -36,6 +36,8 @@ type Request struct {
 	Wait      int      `json:"wait,omitempty"`  // seconds
 	Until     []string `json:"until,omitempty"` // states to wait for
 	Resume    []string `json:"resume,omitempty"`
+	Phone     bool     `json:"phone,omitempty"`   // with "events": this app takes what agents ask the phone
+	Message   int      `json:"message,omitempty"` // one of those
 }
 
 // Workspace is a project: a folder and the panes that work in it.
@@ -91,6 +93,7 @@ type Answer struct {
 	Workspaces []Workspace     `json:"workspaces,omitempty"`
 	Panes      []Pane          `json:"panes"`
 	Messages   []Message       `json:"messages,omitempty"`
+	Phone      bool            `json:"phone,omitempty"`  // agents can ask the phone
 	Agents     map[string]bool `json:"agents,omitempty"` // the kinds there are, and whether each is installed
 }
 

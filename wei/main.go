@@ -143,6 +143,9 @@ func main() {
 				fmt.Fprintf(w, "  %s%s\t%s\t%s\t%s\t%s\n", p.Name, you, p.Type, state, p.ID, p.Msg)
 			}
 		}
+		if a.Phone {
+			fmt.Fprintln(w, "phone\tthe phone's apps: ask it as you would ask an agent")
+		}
 		_ = w.Flush()
 	case "spawn", "new":
 		rest, opt, e := options(args[1:], "beside", "dir")

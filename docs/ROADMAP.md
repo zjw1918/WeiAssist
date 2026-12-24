@@ -80,7 +80,8 @@ Status legend: ✅ done · 🔨 next · ⬜ planned. Current status and todo: [P
 
 - 🚧 **Agent workspaces:** coding agents side by side in Termux that work with each other (see [AGENT_OS.md](AGENT_OS.md)).
   - ✅ Claude Code, Codex, Pi, Antigravity and shells in tabs and splits; messages between agents; going on after Termux was ended.
-  - ⬜ The phone's apps as tools for them, each on its own screen; Telegram; the supervisor.
+  - 🚧 They ask WeiAssist's assistant to use the phone's apps: built, not tried on a real app yet.
+  - ⬜ "Needs you" in Telegram; the supervisor.
 
 ## 2b. Reach it from messaging apps
 

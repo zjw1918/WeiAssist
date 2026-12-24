@@ -341,6 +341,12 @@ fun WorkspacesSection(vm: AppViewModel) {
             onClick = { set(!on) }, trailing = { Switch(checked = on, onCheckedChange = set) },
         )
         if (on) {
+            val phone by w.phone.collectAsStateWithLifecycle()
+            GroupDivider()
+            GroupRow(
+                title = stringResource(R.string.ws_phone), description = stringResource(R.string.ws_phone_hint),
+                onClick = { w.setPhone(!phone) }, trailing = { Switch(checked = phone, onCheckedChange = w::setPhone) },
+            )
             GroupDivider()
             GroupRow(
                 title = stringResource(R.string.ws_end_with_app), description = stringResource(R.string.ws_end_with_app_hint),

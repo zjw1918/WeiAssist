@@ -46,7 +46,9 @@ import java.util.IdentityHashMap
  *
  * Main thread, like [SessionManager]. The bot token is kept encrypted ([SecureStore]).
  */
-class Gateway(context: Context, private val sessions: SessionManager, private val termux: Termux, private val scope: CoroutineScope) {
+class Gateway(
+    context: Context, private val sessions: SessionManager, private val termux: Termux, private val workspaces: Workspaces, private val scope: CoroutineScope,
+) {
     data class Owner(val id: String, val name: String)
 
     /** What a conversation from Telegram may do. */
@@ -206,12 +208,13 @@ class Gateway(context: Context, private val sessions: SessionManager, private va
                 val me = b.me()
                 prefs.edit().putString("bot", me.username).apply()
                 _state.update { it.copy(bot = me.username) }
-                b.setCommands(listOf(
+                b.setCommands(listOfNotNull(
                     "new" to app.getString(R.string.tg_cmd_new),
                     "stop" to app.getString(R.string.tg_cmd_stop),
                     "now" to app.getString(R.string.tg_cmd_now),
                     "status" to app.getString(R.string.tg_cmd_status),
                     "screen" to app.getString(R.string.tg_cmd_screen),
+                    if (workspaces.enabled.value) "agents" to app.getString(R.string.tg_cmd_agents) else null,
                 ))
                 return
             } catch (e: ChannelException) {
@@ -265,6 +268,12 @@ class Gateway(context: Context, private val sessions: SessionManager, private va
             }
             "status" -> reply(b, m.chat, status(m.chat))
             "screen" -> scope.launch { sendScreen(b, m.chat) }
+            // The agents in the workspaces: only what they do. Answering them stays in the app.
+            "agents" -> reply(b, m.chat, app.getString(when {
+                !workspaces.enabled.value -> R.string.tg_agents_off
+                workspaces.state.value !is Workspaces.State.On -> R.string.tg_agents_unknown
+                else -> R.string.tg_agents_none
+            }).let { none -> agentsText((workspaces.state.value as? Workspaces.State.On)?.now, app::getString).ifEmpty { none } })
             else -> {
                 // A voice note counts as its words, once they are known (the chat is told if they can't be).
                 val words = m.voice?.let { note -> listOf(m.text, transcribe(b, m.chat, note) ?: return).filter { it.isNotBlank() }.joinToString("\n\n") } ?: m.text

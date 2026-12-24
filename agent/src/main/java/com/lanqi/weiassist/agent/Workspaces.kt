@@ -53,6 +53,24 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     /** The user wants closing the app to end the panes too. */
     val endWithApp: StateFlow<Boolean> = _endWithApp.asStateFlow()
 
+    private val _phone = MutableStateFlow(prefs.getBoolean(KEY_PHONE, false))
+    /** The user lets the agents ask WeiAssist's assistant to use the phone's apps. */
+    val phone: StateFlow<Boolean> = _phone.asStateFlow()
+    fun setPhone(on: Boolean) { prefs.edit().putBoolean(KEY_PHONE, on).apply(); _phone.value = on }
+
+    /** Does what they ask; set by the owner. */
+    var phoneDesk: PhoneDesk? = null
+    internal suspend fun takeForPhone(message: Int) = request(JSONObject().put("op", "phone-take").put("message", message)).isSuccess
+    internal suspend fun answerForPhone(message: Int, text: String) { request(JSONObject().put("op", "phone-answer").put("message", message).put("text", text)) }
+
+    /** wei's state for as long as it is connected; [Wei.watch] ends with an IOException. */
+    private suspend fun watch(a: WeiAddress) = _phone.collectLatest { on ->
+        Wei.watch(a, phone = on).collect { now ->
+            _state.value = State.On(now)
+            if (on) phoneDesk?.onMessages(now.messages)
+        }
+    }
+
     private val version: String by lazy { app.assets.open("wei/version").bufferedReader().use { it.readText().trim() } }
     private val starting = Mutex()
     @Volatile private var known: WeiAddress? = null
@@ -92,7 +110,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             val a = if (wanted) address() else known?.takeIf { current(it) }
             if (a != null) {
                 try {
-                    Wei.watch(a).collect { _state.value = State.On(it) }
+                    watch(a)
                 } catch (e: WeiException) {
                     Log.w(TAG, "wei: ${e.message}")
                     known = null
@@ -102,7 +120,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             // Lost while in use: it may only have been replaced, or have ended with its last pane's Termux.
             if (_state.value is State.On) {
                 delay(1_000)
-                known?.let { k -> runCatching { Wei.watch(k).collect { _state.value = State.On(it) } } }
+                known?.let { k -> try { watch(k) } catch (_: IOException) { } }
                 _state.value = State.Starting
             }
             wakes.first { it != seen }
@@ -219,6 +237,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     internal companion object {
         private const val TAG = "Workspaces"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_PHONE = "phone"
         private const val KEY_END_WITH_APP = "end_with_app"
         private const val DIR = "\${HOME}/.weiassist-os"
         private const val NOT_THERE = 10
