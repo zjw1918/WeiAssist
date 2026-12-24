@@ -62,6 +62,8 @@ class SessionManager(
 
     /** Sessions held in memory: busy ones and those on screen. */
     private val live = HashMap<String, MutableStateFlow<SessionState>>()
+    /** Sessions that left [live] and are still being written: until then the files are older than this. */
+    private val leaving = HashMap<String, SessionState>()
     /** How many screens show each session ([attach]/[detach]). */
     private val watchers = HashMap<String, Int>()
     /** Agent settings per session in its core's current runtime; a session not in here has no agent yet. */
@@ -127,6 +129,7 @@ class SessionManager(
 
     private suspend fun loadLive(id: String): MutableStateFlow<SessionState>? {
         live[id]?.let { return it }
+        leaving[id]?.let { s -> return MutableStateFlow(s).also { live[id] = it } }
         val summary = _summaries.value.firstOrNull { it.id == id } ?: return null
         val items = withContext(io) { store.loadItems(id) }
         // A coroutine may have loaded it meanwhile; keep that one.
@@ -143,15 +146,15 @@ class SessionManager(
 
     fun summary(id: String) = _summaries.value.firstOrNull { it.id == id }
 
-    /** Session [id] as it is now, if it is in memory (busy or on screen). */
-    fun live(id: String): SessionState? = live[id]?.value
+    /** Session [id] as it is now, if it is in memory (busy or on screen, or not on disk yet). */
+    fun live(id: String): SessionState? = live[id]?.value ?: leaving[id]
 
     /** The supervisor session (created on first use). */
     fun supervisor(title: String): String = _summaries.value.firstOrNull { it.supervisor }?.id ?: create(phone = false, title = title, supervisor = true)
 
     /** A session as it is now, without keeping it in memory (read from disk if it isn't there). */
     suspend fun snapshot(id: String): SessionState? {
-        live[id]?.let { return it.value }
+        live(id)?.let { return it }
         val summary = summary(id) ?: return null
         val items = withContext(io) { store.loadItems(id) }
         return SessionState(summary, items.takeLast(SessionReducer.MAX_ITEMS))
@@ -463,7 +466,7 @@ class SessionManager(
         onEnded(id, true, termuxFiles)
         notes.remove(id)
         screens.release(id)
-        live.remove(id); watchers.remove(id); leftWhileBusy.remove(id); paused.remove(id); stops.remove(id); configured.remove(id)
+        live.remove(id); leaving.remove(id); watchers.remove(id); leftWhileBusy.remove(id); paused.remove(id); stops.remove(id); configured.remove(id)
         pendingWrites.remove(id)?.cancel()
         _summaries.update { l -> l.filterNot { it.id == id } }
         core?.let { c -> scope.launch { c.dispose(id) } }
@@ -642,7 +645,8 @@ class SessionManager(
     /** Write a session now (it is leaving memory): this exact state, as it won't be in [live] any more. */
     private fun flush(s: SessionState) {
         pendingWrites.remove(s.id)?.cancel()
-        scope.launch { write(s) }
+        leaving[s.id] = s
+        scope.launch { write(s); if (leaving[s.id] === s) leaving.remove(s.id) }
     }
 
     private suspend fun write(id: String) { live[id]?.value?.let { write(it) } }
