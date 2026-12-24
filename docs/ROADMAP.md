@@ -78,6 +78,10 @@ Status legend: ✅ done · 🔨 next · ⬜ planned. Current status and todo: [P
       `tool-schedule`), the current time in context (`time-context`), `present`, and file references. Each one
       decided on its own: whether it works on the phone and how the app shows it.
 
+- 🚧 **Agent workspaces:** coding agents side by side in Termux that work with each other (see [AGENT_OS.md](AGENT_OS.md)).
+  - ✅ Claude Code, Codex, Pi, Antigravity and shells in tabs and splits; messages between agents; going on after Termux was ended.
+  - ⬜ The phone's apps as tools for them, each on its own screen; Telegram; the supervisor.
+
 ## 2b. Reach it from messaging apps
 
 Talk to the assistant on the phone from anywhere, like OpenClaw's and Hermes Agent's gateways, but with no server:

@@ -183,6 +183,9 @@ It understands voice messages too, if you run the voice server on your own Apple
 - **Phone tasks:** it can use your apps, and asks before anything like Send, Pay or Delete. After one Wireless
   debugging pairing, on the phone itself (no computer or root), each task gets its own virtual screen, so several can
   run side by side while you use the phone.
+- **Agent workspaces (beta):** run Claude Code, Codex, Pi, Antigravity and shells side by side in Termux, each in its own
+  terminal, several of a kind if you like. They can ask each other, review each other's work and start helpers; the
+  app shows which one needs you. Off by default: Settings → Agent workspaces. More in [docs/AGENT_OS.md](docs/AGENT_OS.md).
 - **English and Chinese UI.**
 
 ## Privacy and safety
@@ -205,18 +208,20 @@ More in [SECURITY.md](SECURITY.md).
 | Set up Linux commands | [docs/TERMUX.md](docs/TERMUX.md) |
 | Talk to it from Telegram | [docs/TELEGRAM.md](docs/TELEGRAM.md) |
 | Use the AI gateway | [AI gateway](#ai-gateway-magpie) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#where-the-ai-providers-come-from) |
+| Run coding agents side by side | [docs/AGENT_OS.md](docs/AGENT_OS.md) |
 | Understand how it fits together | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | See what's done and what's next | [docs/PROGRESS.md](docs/PROGRESS.md) · [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## Development
 
-Requirements: Android SDK (platform 37), Node per [`.nvmrc`](.nvmrc) with npm, and a JDK.
+Requirements: Android SDK (platform 37), Node per [`.nvmrc`](.nvmrc) with npm, Go per [`wei/go.mod`](wei/go.mod), and a JDK.
 
 ```bash
 ./gradlew assembleDebug          # bundles Pi (pi-host/) and the DeepSeek Harness bridge (dsh-host/)
 ./gradlew testDebugUnitTest lint
 cd pi-host && npm test           # the bundled agent, end to end
+cd wei && go test .              # the program that runs the agent workspaces (needs tmux)
 cd dsh-host && npm test          # the dsh bridge; set DSH_RUN and DSH_HOME to run it against a real dsh
 ```
 

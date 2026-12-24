@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,7 +72,7 @@ func run(pane string, args []string) int {
 				} else if st, ok := parseStatus(osc); ok {
 					var resume []string
 					if st.State == "done" && reported == 0 {
-						resume = codexResume(cmd.Process.Pid)
+						resume = openConversation(cmd.Process.Pid)
 					}
 					rep.set(st, resume)
 				} else if argv, at, ok := parseResume(osc, token, time.Now()); ok && at >= reported {
@@ -141,26 +142,40 @@ func session(leader int) (pids []int) {
 	return
 }
 
-var codexSession = regexp.MustCompile(`/sessions/.*/rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$`)
+const uuid = `([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`
 
-// codexResume is how to continue the Codex in this pane, which doesn't say it here: it holds its conversation's file open.
-// With several (its own helpers have some too), the oldest is the user's.
-func codexResume(leader int) []string {
-	oldest := ""
+// Agents that don't say how to continue, but keep their conversation's file open, and what to give them to go on with it.
+var openConversations = []struct {
+	file *regexp.Regexp
+	argv []string
+}{
+	{regexp.MustCompile(`/sessions/.*/rollout-.*-` + uuid + `\.jsonl$`), []string{"codex", "resume"}},
+	{regexp.MustCompile(`/antigravity-cli/conversations/` + uuid + `\.db$`), []string{"agy", "--conversation"}},
+}
+
+func conversationOf(file string) []string {
+	for _, c := range openConversations {
+		if m := c.file.FindStringSubmatch(file); m != nil {
+			return append(slices.Clone(c.argv), m[1])
+		}
+	}
+	return nil
+}
+
+// openConversation is how to continue the agent in this pane, by the files it has open. With several (its helpers can have
+// some too), Codex's oldest is the user's: its ids are in order of time.
+func openConversation(leader int) (oldest []string) {
 	for _, pid := range session(leader) {
 		fds, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
 		for _, fd := range fds {
-			if to, err := os.Readlink(fd); err == nil {
-				if m := codexSession.FindStringSubmatch(to); m != nil && (oldest == "" || m[1] < oldest) { // UUIDv7: in order of time
-					oldest = m[1]
+			if file, err := os.Readlink(fd); err == nil {
+				if c := conversationOf(file); c != nil && (oldest == nil || c[2] < oldest[2]) {
+					oldest = c
 				}
 			}
 		}
 	}
-	if oldest == "" {
-		return nil
-	}
-	return []string{"codex", "resume", oldest}
+	return
 }
 
 // cleanEnv is the environment without what belongs to tmux or to a WeiAssist session: closing the app ends every process

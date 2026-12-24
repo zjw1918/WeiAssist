@@ -717,17 +717,15 @@ func TestTheListKnowsHowToContinue(t *testing.T) {
 	f.until("it is listed", func() bool { return slices.Equal(f.pane(a.Pane).Resume, []string{"--session", "01a2-b3"}) })
 }
 
-func TestCodexConversationIsKnownByItsFile(t *testing.T) {
+func TestConversationsAreKnownByTheirFiles(t *testing.T) {
+	const id = "01a2a92b-bbc5-7f52-993b-497e80fab3d4"
 	for path, want := range map[string]string{
-		"/h/.codex/sessions/2026/12/24/rollout-2026-12-24T17-49-05-01a2a92b-bbc5-7f52-993b-497e80fab3d4.jsonl": "01a2a92b-bbc5-7f52-993b-497e80fab3d4",
-		"/h/.codex/thread-writer-locks/01a2a92b-bbc5-7f52-993b-497e80fab3d4.lock":                              "",
-		"/h/.codex/sessions/2026/12/24/rollout-2026-12-24T17-49-05-x.jsonl":                                    "",
+		"/h/.codex/sessions/2026/12/24/rollout-2026-12-24T17-49-05-" + id + ".jsonl": "codex resume " + id,
+		"/h/.codex/thread-writer-locks/" + id + ".lock":                              "",
+		"/h/.gemini/antigravity-cli/conversations/" + id + ".db":                     "agy --conversation " + id,
+		"/h/.gemini/antigravity-cli/conversations/" + id + ".db-wal":                 "",
 	} {
-		got := ""
-		if m := codexSession.FindStringSubmatch(path); m != nil {
-			got = m[1]
-		}
-		if got != want {
+		if got := strings.Join(conversationOf(path), " "); got != want {
 			t.Error(path, got)
 		}
 	}

@@ -160,7 +160,7 @@ var conversation = regexp.MustCompile(`^[A-Za-z0-9/._][A-Za-z0-9/._-]*$`)
 // resumeArgs takes from an agent's resume command only what names its conversation: wei knows how to start it, and
 // nothing else in there, such as a looser permission mode, should come back by itself.
 func resumeArgs(kind string, argv []string) []string {
-	flags := map[string][]string{"claude": {"--resume"}, "codex": {"resume"}, "pi": {"--session", "--session-id"}}[kind]
+	flags := map[string][]string{"claude": {"--resume"}, "codex": {"resume"}, "pi": {"--session", "--session-id"}, "agy": {"--conversation"}}[kind]
 	for i, a := range argv {
 		if i+1 < len(argv) && slices.Contains(flags, a) && conversation.MatchString(argv[i+1]) {
 			return []string{a, argv[i+1]}

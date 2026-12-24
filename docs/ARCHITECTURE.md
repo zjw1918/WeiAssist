@@ -389,6 +389,18 @@ sessions instead of the phone (the catalog's supervisor tools): `native_list_ses
   installed) and passes the text on; the supervisor answers briefly, easy to listen to. A wake word or a
   floating bubble would call the same entry point.
 
+## Agent workspaces
+
+Terminals in Termux where the vendors' own agents run side by side and message each other. Design, rules and what was
+tested: [AGENT_OS.md](AGENT_OS.md). They are separate from sessions and engines, and off until the user turns them on.
+
+- **`wei/`** (Go) runs in Termux: `wei run` around each agent, `wei serve` with the state, and the CLI the agents use. Gradle builds
+  it into the app (`BuildWei` in `:workspace`), and `Workspaces.kt` (`:agent`) puts it into Termux, starts it and follows it.
+- **`:workspace`** is the link to it: a line of JSON per request over loopback with a token (`Wei`), the list as a `Snapshot`, and one
+  connection per terminal on screen (`PaneConnection`).
+- **`:terminal`** is Termux's terminal view (Apache 2.0) with its session fed from that connection instead of a local process.
+- **`:app`**: `WorkspacesTab`, `PaneScreen`, `MessagesScreen`.
+
 ## Messaging apps (Telegram)
 
 The user can talk to the assistant from Telegram (`:channels` moves messages; `Gateway` in `:agent` decides

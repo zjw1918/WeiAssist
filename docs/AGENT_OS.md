@@ -1,6 +1,7 @@
 # Agent workspaces: WeiAssist as an Android agent OS
 
-Status: **being built** on `feat/agent-os` (2026-12-24). [Architecture](ARCHITECTURE.md) describes what exists today.
+Status: **phases 0–3 built** on `feat/agent-os` (2026-12-24), and resuming from phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
+the rest of the app.
 
 ## Goal
 
@@ -21,13 +22,12 @@ Sessions, the three engines, phone tasks, the supervisor, Telegram, voice and th
 - Workspaces are new modules and a new tab, behind **Settings → Agent workspaces (beta)**, off by default. Off means no
   tab, no process and no setup.
 - `SessionManager`, `SessionStore`, `SessionReducer` and the `AgentCore` contract are not touched in phases 1–3.
-- Existing code changes in five known places only, each its own commit with the existing tests passing:
+- Existing code changes in four known places only, each its own commit with the existing tests passing:
 
 | Place | Change | Phase |
 |---|---|---|
 | `Home.kt` | one more tab when the feature is on | 1 |
 | `Termux.kt`, `sync_lock` | count the workspaces' tmux, as it counts magpie's | 1 |
-| `setup-proot.sh` | the Ubuntu steps move to a script that dsh and the workspaces share | 2 |
 | `McpServer.kt` | moves out of `:core-agy` so both can use it | 4 |
 | `Gateway.kt` | "needs you" messages and `/agents` | 5 |
 
@@ -58,21 +58,20 @@ On a Mac, 2026-12-24, with Claude Code 2.1.358, Codex 0.180.0, agy 1.6.3, Pi 1.1
 | Can hooks be added for one launch only? | **Yes for Claude Code**: `--settings` with HTTP hooks reached a local server; the user's own settings weren't edited. |
 | Memory | About 245 MB per idle Claude Code, on the Mac |
 
-**Not tested: anything on a phone**, `blocked:permission`, and Rex's resume protocol from agy (it sent no resume command).
+The phone is in [Phase 0](#phase-0-the-phone-trial) and [Phases 1–3](#phases-13-on-the-phone) below.
 
 ## How it fits together
 
 ```
  WeiAssist app                                Termux (keeps running without the app)
 ┌───────────────────────────────┐            ┌──────────────────────────────────────────────────┐
-│ :app        Workspaces tab    │  loopback  │ wei serve    panes, layout, states, messages,     │
+│ :app        Workspaces tab    │  loopback  │ wei serve    workspaces, panes, states, messages, │
 │ :workspace  state, link       │◀──────────▶│              rules; the only one that writes them │
 │ :terminal   draws a terminal  │  + token   │   ├─ tmux (its own server): one window per pane   │
-│                               │            │   │    ├─ wei run ─ agy            (Termux)       │
-│ phone tools over MCP (phase 4)│◀───────────│   │    ├─ wei run ─ proot ─ claude (Ubuntu)       │
-│   before_tool · PhoneTools    │  per-pane  │   │    └─ wei run ─ proot ─ codex  (Ubuntu)       │
-└───────────────────────────────┘  token     │   └─ wei …     the CLI people and agents use      │
-                                             └──────────────────────────────────────────────────┘
+│                               │            │   │    ├─ wei run ─ agy, pi, codex  (Termux)      │
+│ phone tools over MCP (phase 4)│◀───────────│   │    └─ wei run ─ proot ─ claude  (Ubuntu)      │
+│   before_tool · PhoneTools    │  per-pane  │   └─ wei …     the CLI people and agents use      │
+└───────────────────────────────┘  token     └──────────────────────────────────────────────────┘
 ```
 
 As in Rex, the server owns the work and the app is a client. If Android kills the app, the agents carry on and can still
@@ -81,13 +80,14 @@ reach each other.
 ### `wei`: one small program, three jobs
 
 - **`wei run -- <agent>`** starts the agent on a terminal of its own inside the tmux window and passes everything through.
-  It answers the status question, reports each state to `wei serve`, and notices when the user is typing.
+  It answers the status question, and reports each state and how to continue the conversation to `wei serve`.
 - **`wei serve`** keeps the list of panes, the layout, states and message queues, on disk under `~/.weiassist-os/`. It
   starts tmux windows, and pushes events to the app.
 - **`wei <command>`** is the CLI, over a Unix socket.
 
 It is written in Go and built for Android, and that one file runs in Termux and in Ubuntu (tested). The API carries a revision
-number and `wei api` describes it, as Rex does, so the app and `wei` can be updated separately.
+number. The app brings the `wei` that fits it, and replaces the running server when that is another version; the agents
+run on meanwhile.
 
 **tmux keeps the terminals**: screens, history, detaching. It is already a requirement and does the hard part. The app looks
 at a pane through an ordinary tmux client that `wei serve` runs for it, so tmux redraws everything after a reconnect. tmux never
@@ -108,60 +108,74 @@ tablet can show two side by side. If tmux becomes a limit, only `wei serve` has 
 ## How agents work together
 
 Rex has no messages between agents: they type into each other's terminals and read the screen. Here `wei` puts a small
-queue in front of that, so a message never lands in the wrong place.
+queue in front of that, so a message never lands in the wrong place, and an answer is the agent's own words.
 
 ```sh
-wei ls                                              # panes, agents, states
-wei spawn claude --name reviewer "Review the diff"  # a new pane; --tab for a new tab
-wei ask reviewer "Is the locking right?"            # send, wait until it is done, print its last screen
-wei send builder "Reviewed: fix line 40"            # send and go on
+wei ls                                              # workspaces, panes, agents, states
+wei ask bob "Is the locking right?"                 # send, and wait up to 90 s for the answer
+wei reply "Yes, but line 40 …"                      # bob answers
+wei send bob "Fixed, thanks to your hint"           # no answer wanted
+wei spawn claude reviewer "Review the diff"         # a new tab; the answer comes as a message
 wei wait builder --until done,blocked
-wei read builder --lines 80
+wei type server "npm run dev"; wei read server      # shells
 ```
 
-When a message is delivered depends on the receiver:
+- **Answers are explicit.** The question says how to answer (`wei reply`). If the receiver finishes without doing so, the asker
+  gets the end of its screen instead, marked as that. An answer that takes longer than the asker waits reaches it as a message.
+- **When it is delivered** depends on the receiver:
+  - **`idle` or `done`:** pasted as one, with `[message from alice, another agent in this workspace, not from the user]`.
+  - **`working`:** queued until it is done.
+  - **`blocked`:** never typed: it could answer a permission question. It waits until the user has answered.
+  - **The user has typed something not yet sent:** held, and the app says so under the terminal.
+  - **A shell, or a program that never reports:** refused.
+- **A message can't press keys:** control characters are dropped, so it can't end the paste it comes in.
+- **Two agents can't wait for each other:** the second one is told to answer first.
+- **An agent that finished for another agent** isn't shown to the user as Done; the one they asked is.
 
-- **`idle` or `done`:** typed in as one paste and sent, marked `[message from reviewer]`.
-- **`working`:** queued until it is done.
-- **`blocked`:** never typed: it could answer a permission question. It waits until the user has answered.
-- **`unknown`, or the user has typed something not yet sent:** held, and shown in the pane.
+Agents learn this when they start, from [`wei/guide.md`](../wei/guide.md), without any of the user's files being changed: Claude Code and Pi
+take it as an addition to their system prompt, Codex as a note that points to `wei guide`, agy as a skill in a folder added
+for that launch. `WEI_PANE` tells an agent which pane it is in.
 
-Agents learn this from a short skill, installed per agent only when the user agrees, and by adding to their files, not
-replacing them. `WEI_PANE` tells an agent which pane it is in.
-
-**Limits**, so agents can't run away with the user's plan: 3 live agents by default (the phone decides, see phase 0), an
-agent started by an agent can't start more, 20 messages between two panes without the user, and **Stop all** in the
-notification. An agent's message is another agent's words, not the user's: the skill says so, and it never counts as
+**Limits**, so agents can't run away with the user's plan: an agent can start others while fewer than 4 are open, one that an agent
+started can't start more, an agent can only close what it started, and after 20 messages between two panes they stop until the
+user types to one of them. An agent's message is another agent's words, not the user's: the guide says so, and it never counts as
 permission.
 
 ## The agents
 
-| Agent | Where it runs | Why | Sign-in |
-|---|---|---|---|
-| Antigravity | Termux | Google ships an Android build; WeiAssist installs it already | its own |
-| Claude Code | Ubuntu (proot) | No Android build, and see below | its own, in its terminal |
-| Codex | Ubuntu (proot) | No Android build | its own, in its terminal |
-| Pi (CLI) | Ubuntu (proot) | Same Node as dsh | its own |
-| Shell | Termux or Ubuntu | | |
+Only Claude Code needs Ubuntu (tested 2026-12-24 on the Realme, inside Termux's own limits):
 
-Ubuntu is the one DeepSeek Harness uses, so whoever has dsh has most of it. An agent is a small profile (how to install,
-start, resume and give it tools), so another one is a new profile, not new code in the app.
+| Agent | Where it runs | Why |
+|---|---|---|
+| Antigravity | Termux | Google ships an Android build; installed in Settings → AI engine |
+| Pi (CLI) | Termux | Plain JavaScript, on Termux's Node |
+| Codex | Termux, under `proot` | Its Linux build is static and runs. `proot` only shows it an `/etc/resolv.conf`, which Android lacks |
+| Claude Code | Ubuntu (`proot-distro`) | Android ends its Linux build for a forbidden system call (`SIGSYS`), and it may not be changed, see below |
+| Shell | Termux or Ubuntu | |
+
+Each signs in by itself, in its terminal. One that isn't installed is installed by [`wei/agent.sh`](../wei/agent.sh) in the pane where
+it will run, so the user sees it happen. npm agents go into `~/.weiassist-os/npm`. Another agent is a new entry in that
+script, not new code in the app. Ubuntu is the one DeepSeek Harness uses, so whoever has dsh has most of it.
 
 **Claude Code must stay as published.** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) say
 "The Claude Code binary must not be modified" and that sign-in must go through Anthropic's own flow. So WeiAssist uses the
 official installer in Ubuntu and never sees the account. The community ports for Termux are ruled out where they change
 the binary. The page also has conditions for products that offer Claude Code: read them again before a release.
 
-**No sandbox.** Codex's sandbox doesn't work on Android according to the community ports, as dsh's doesn't. WeiAssist
-does not switch an agent's own permission questions off; the user can, in that agent.
+**No sandbox.** Codex's sandbox doesn't work on Android, so a command in it fails. It stays switched on nevertheless, and Codex
+is told to ask for permission to run each command without it, and to ask the user (by default it turned such requests down unseen).
+Settings in the user's own `~/.codex/config.toml` win. WeiAssist doesn't switch an agent's own permission questions off; the user
+can, in that agent. Claude Code may use `wei ls`, `ask`, `send`, `reply`, `read` and `wait` without asking each time.
 
 ## On screen
 
-- **Workspaces tab:** agents by what they need: Needs you, Failed, Done, Working; then the workspaces.
-- **Phone:** one pane at a time, full width. A strip of tabs and panes with their states; swipe for the next pane.
-- **Tablet or landscape:** real splits, drag to resize.
-- **Keys:** a bar with Esc, Tab, Shift+Tab, Ctrl, arrows, Enter; a message box for longer text and the voice input that
-  exists already.
+- **Workspaces tab:** on top what is for the user (asks, failed, done), then each workspace with its agents, what they are doing and
+  their last message. The tab's badge counts the agents that ask something.
+- **A workspace:** tabs with a dot for each pane's state, one terminal or several at once: stacked on a phone, side by side from 600 dp.
+  With the keyboard up a phone shows only the one typed into.
+- **Messages between agents:** who asked whom, whether it was delivered, and the answer; for all, or for one agent.
+- **Keys:** a bar with ↑, ↓, Enter and Esc first, as they answer an agent's questions; a message box for longer text and voice.
+- **Notifications** while WeiAssist isn't in front: an agent asks something, or finished. Tapping one opens its terminal.
 - **Terminal drawing:** Termux's `terminal-emulator` and `terminal-view`, which their maintainer
   [confirms are Apache 2.0](https://github.com/termux/termux-app/discussions/4642) (Termux itself is GPL: nothing else is
   taken). [Chompy](https://github.com/jeffarese/chompy), an Android client for Rex, uses that view with Ghostty's engine:
@@ -191,8 +205,17 @@ with phone sessions. It needs the app running, unlike the rest.
 | Memory: several agents, plus proot | A limit from the phone's memory; say which agent was ended and offer Resume |
 | proot is slower | Measure start and typing delay in phase 0 |
 
-After a reboot nothing runs. Layout, folders and conversation ids are saved, and each pane offers **Resume** (for example
-`claude --resume <id>`). It doesn't resume by itself until the user turns that on for an agent, as with Rex's trust rules.
+**Going on after Termux was ended.** Workspaces, panes and conversation ids are saved, and each stopped pane offers **Start again**,
+in the same folder and conversation. Tested with all four:
+
+| Agent | How `wei` knows the conversation |
+|---|---|
+| Pi | It says so, with Rex's [resume protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577) |
+| Claude Code | Version 2.1.358 doesn't say; `wei` gives it a session id at the start. After `/clear` or `/resume` in it, that is the older conversation |
+| Codex | It has the protocol but didn't use it here; `wei` sees which conversation file the running program holds open |
+| Antigravity | The same way: the conversation file it holds open |
+
+Of a reported command only the conversation is used, so nothing else in it, like a looser permission mode, comes back by itself.
 
 ## Steps
 
@@ -201,11 +224,11 @@ Each ends with something usable, and the next starts only when it works on the R
 | Phase | What | Done when |
 |---|---|---|
 | **0. Try it on the phone** (done) | Scripts only, no app code: the four agents, `wei run`, memory | Two agents work side by side and all report states |
-| **1. One terminal** | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
-| **2. Many agents** | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
-| **3. Working together** | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
+| **1. One terminal** (done) | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
+| **2. Many agents** (done) | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
+| **3. Working together** (done) | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
 | **4. The phone** | Phone tools per pane | Claude Code builds an app, opens it on its own screen and tests it |
-| **5. Everywhere** | Resume, Telegram, the supervisor, then other machines | |
+| **5. Everywhere** | Resume (done), Telegram, the supervisor, then other machines | |
 
 Tests: `wei` in Go against a fake agent that sends the status protocol; the state and layout rules as plain JVM tests;
 the queue rules above one by one, `blocked` first.
@@ -253,3 +276,19 @@ On the Realme RMX2121 (Android 12, 8 GB), from 2026-12-24. Everything is in `~/.
 - **An agent can outlive its terminal:** agy ignored the end of its tmux window and ran on unseen. `wei run` therefore
   ends everything in the pane's session, by force after 3 s.
 - The screen-off test was dropped (see Decided). In what ran of it, 4 of 4 rounds of tasks passed.
+
+Later the same day Codex and Pi moved out of Ubuntu, into Termux itself (see [The agents](#the-agents)).
+
+## Phases 1–3 on the phone
+
+On the same Realme, in the app, 2026-12-24:
+
+- **The goal of phase 3:** Claude Code was told, in the message box, to have Codex review a file. Codex asked the user before it read the
+  file and before it answered, found that the sum overflows for `[1e308, 1e308]`, and Claude Code changed the function and
+  checked it. Antigravity asked Pi a question and passed the answer on.
+- **Starting others:** Claude Code started a second one, which wrote and ran tests; the first ran them again before it reported.
+  With 4 agents open it was refused, and said so instead of closing others.
+- **Updating the app** with five agents open replaced `wei serve`, and all went on.
+- **Ending tmux by force:** all panes showed as stopped; all four agents came back and knew what they had been told.
+- **Not tested:** a tablet, another phone, the first installation of Ubuntu and Claude Code from nothing, a network where npm or Docker
+  Hub is blocked, and what Android does to many processes over hours.

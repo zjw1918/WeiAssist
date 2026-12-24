@@ -26,6 +26,16 @@ The shell backend (module :shell) bundles native code:
 Its adb pairing and connection protocol follows the Android Open Source Project's
 adb (packages/modules/adb), Apache License 2.0.
 
+The terminals of the agent workspaces (module :terminal) are Termux's
+terminal-emulator and terminal-view 0.118.3 (https://github.com/termux/termux-app),
+Apache License 2.0, based on Android Terminal Emulator, Copyright Jack Palevich and
+others. TerminalSession is changed: see terminal/README.md.
+
+The program wei (wei/), which the app puts into Termux, contains:
+
+- Go's standard library and golang.org/x/term, x/sys — BSD 3-Clause License,
+  Copyright The Go Authors
+- github.com/creack/pty — MIT License, Copyright (c) Keith Rarick
 
 Android libraries (AndroidX, Jetpack Compose, Kotlin) are used under the
 Apache License 2.0.
