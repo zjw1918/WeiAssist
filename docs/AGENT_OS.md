@@ -223,6 +223,8 @@ the queue rules above one by one, `blocked` first.
 
 - **Workspaces keep running after WeiAssist is closed** (2026-12-24), as the AI gateway does, with a **Stop all** and a
   setting to end them with the app. The rule of 2026-11-09, closing the app ends everything, stays for sessions.
+- **Working with the screen off is a bonus, not a condition** (2026-12-24): people who use WeiAssist know how to keep the
+  screen on. Phase 1 doesn't wait for that test.
 
 ## Phase 0: the phone trial
 
