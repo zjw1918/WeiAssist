@@ -117,6 +117,9 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
 
             EngineSection(vm, s, openDshSetup = { dshSetup = true }, openAgySetup = { agySetup = true })
 
+            SectionHeader(stringResource(R.string.ws_settings_title))
+            WorkspacesSection(vm)
+
             SectionHeader(stringResource(R.string.gateway_title))
             GatewaySection(vm) { gatewaySetup = true }
 

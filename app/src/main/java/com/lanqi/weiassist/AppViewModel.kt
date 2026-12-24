@@ -222,6 +222,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun openUrl(url: String) { controller.value?.openUrl(url) }
 
+    /** Agents side by side in terminals (docs/AGENT_OS.md). */
+    val workspaces get() = controller.value?.workspaces
+    val workspacesOn: StateFlow<Boolean> = controller.flatMapLatest { it?.workspaces?.enabled ?: flowOf(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val workspaceState: StateFlow<com.lanqi.weiassist.agent.Workspaces.State> = controller
+        .flatMapLatest { it?.workspaces?.state ?: flowOf(com.lanqi.weiassist.agent.Workspaces.State.Starting) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.lanqi.weiassist.agent.Workspaces.State.Starting)
+    /** The pane on screen, or null for the list. */
+    val openPane = MutableStateFlow<String?>(null)
+    fun stopWorkspaces() { viewModelScope.launch { workspaces?.stopAll() } }
+
     /** The AI gateway (magpie in Termux), for its setup screen. */
     val magpieSetup get() = controller.value?.magpieSetup
     fun installMagpie() { controller.value?.installMagpie() }

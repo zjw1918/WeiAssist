@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,6 +41,15 @@ func run(pane string, args []string) int {
 			_ = pty.InheritSize(os.Stdin, f)
 		}
 	}()
+	// The pane is being closed. Some agents (agy) ignore the end of their terminal and would run on unseen.
+	ended := make(chan struct{})
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP, syscall.SIGTERM)
+	go func() {
+		<-hup
+		endFamily(cmd.Process.Pid, ended)
+		os.Exit(129)
+	}()
 	if old, err := term.MakeRaw(0); err == nil {
 		defer term.Restore(0, old)
 	}
@@ -64,6 +75,7 @@ func run(pane string, args []string) int {
 		}
 	}
 	err = cmd.Wait()
+	close(ended)
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -75,6 +87,40 @@ func run(pane string, args []string) int {
 		return exit.ExitCode()
 	}
 	return 1
+}
+
+const grace = 3 * time.Second
+
+// endFamily ends what runs in a pane: it asks everything in the terminal's session, and after a while makes it.
+func endFamily(leader int, ended <-chan struct{}) {
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		signalSession(leader, sig)
+	}
+	select {
+	case <-ended:
+		// The leader is gone; what it left behind gets a moment too.
+		time.Sleep(200 * time.Millisecond)
+	case <-time.After(grace):
+	}
+	signalSession(leader, syscall.SIGKILL)
+}
+
+// signalSession reaches every process of the session leader started: a shell's jobs have process groups of their own.
+func signalSession(leader int, sig syscall.Signal) {
+	_ = syscall.Kill(-leader, sig)
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, f := range stats {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		// pid (name) state ppid pgrp session …; the name can hold anything, also spaces and brackets.
+		s := string(b)
+		rest := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+		if pid, _ := strconv.Atoi(strings.Fields(s)[0]); len(rest) > 3 && rest[3] == strconv.Itoa(leader) && pid > 1 {
+			_ = syscall.Kill(pid, sig)
+		}
+	}
 }
 
 // cleanEnv is the environment without what belongs to tmux or to a WeiAssist session: closing the app ends every process

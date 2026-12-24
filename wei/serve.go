@@ -55,6 +55,7 @@ func serve() error {
 	if err := os.MkdirAll(home(), 0o700); err != nil {
 		return err
 	}
+	_ = os.Chmod(home(), 0o700) // the token is in there
 	lock, err := os.OpenFile(filepath.Join(home(), "serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err

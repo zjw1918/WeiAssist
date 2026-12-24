@@ -330,13 +330,13 @@ class Termux(context: Context) {
 
     /**
      * Have a watcher in Termux while this process lives: when the process ends, even by a force-stop (which is what
-     * swiping the app away is on some phones), it ends dsh, agy and everything the sessions left running there.
+     * swiping the app away is on some phones), it ends dsh, agy and everything the sessions left running there (and the workspaces' panes, if the user wants that).
      *
      * Being a running task, it also keeps Termux's service in the foreground (its "1 task" notification), without a
      * wake lock. Otherwise Termux becomes a cached background app once a command ends, and some phones (HyperOS) then
      * give its processes almost no CPU: dsh took minutes to boot, or never connected.
      */
-    @Synchronized private fun watchForAppEnd() {
+    @Synchronized internal fun watchForAppEnd() {
         val now = System.currentTimeMillis()
         if (lifeline.connected || now - watcherStartedAt < WATCHER_RETRY_MS) return
         watcherStartedAt = now
@@ -351,7 +351,7 @@ class Termux(context: Context) {
             # Nothing arrives; the read ends when the connection does. Where HyperOS destroyed a frozen app's connection this
             # end is never told: the job then ends at the app's next start, by the sweep there.
             read -r -u 3 _
-        """.trimIndent() + "\n" + STOP_DSH + "\n" + STOP_AGY + "\n" + STOP_ALL
+        """.trimIndent() + "\n" + STOP_DSH + "\n" + STOP_AGY + "\n" + Workspaces.STOP_IF_WANTED + "\n" + STOP_ALL
         // No result wanted: Termux holds the task, not this app.
         start(command(arrayOf("-c", script, "bash", lifeline.port.toString(), lifeline.token), "watcher"))
     }
@@ -770,8 +770,8 @@ class Termux(context: Context) {
         internal val PRELUDE = """
             sync_lock() {
               f="${'$'}{HOME}/sessions/.wakelock"; live=
-              # The AI gateway (MagpieSetup) holds the lock too while it runs.
-              for s in "${'$'}{HOME}"/sessions/*/.tmux/tmux-*/default "${'$'}{HOME}"/.weiassist-magpie/.tmux/tmux-*/default; do
+              # The AI gateway (MagpieSetup) holds the lock too while it runs, and so do the workspaces' panes (Workspaces).
+              for s in "${'$'}{HOME}"/sessions/*/.tmux/tmux-*/default "${'$'}{HOME}"/.weiassist-magpie/.tmux/tmux-*/default "${'$'}{HOME}"/.weiassist-os/tmux.sock; do
                 [ -S "${'$'}{s}" ] && tmux -S "${'$'}{s}" has-session 2> /dev/null && { live=1; break; }
               done
               if [ -n "${'$'}{live}" ]; then termux-wake-lock; touch "${'$'}{f}"

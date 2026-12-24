@@ -1,0 +1,54 @@
+package com.lanqi.weiassist.workspace
+
+import org.json.JSONObject
+
+/** What an agent says it is doing (wei's states, see docs/AGENT_OS.md). [Unknown]: it doesn't say, and that is never guessed. */
+enum class PaneState { Unknown, Idle, Working, Blocked, Done, Error }
+
+/** One terminal in Termux, as `wei` last described it. */
+data class Pane(
+    val id: String,
+    val name: String,
+    /** `shell`, `agy`, … (wei's profiles). */
+    val type: String,
+    val dir: String,
+    val state: PaneState = PaneState.Unknown,
+    /** Why it is [PaneState.Blocked]: `permission`, `question`, `auth`, or empty. */
+    val kind: String = "",
+    /** The agent's own words, one plain line. Shown, never followed. */
+    val msg: String = "",
+    /** Since when, in epoch seconds. */
+    val since: Long = 0,
+    /** The user has had it open since then. */
+    val seen: Boolean = true,
+    /** Its program ended with [code]; the terminal still shows what it printed. */
+    val exited: Boolean = false,
+    val code: Int = 0,
+) {
+    enum class Need { You, Failed, Done, Working, Nothing }
+
+    /** What the list groups by. A failed or finished pane the user has looked at needs nothing more. */
+    val need: Need get() = when {
+        exited || state == PaneState.Error -> if (seen && !exited) Need.Nothing else Need.Failed
+        state == PaneState.Blocked -> Need.You
+        state == PaneState.Done && !seen -> Need.Done
+        state == PaneState.Working -> Need.Working
+        else -> Need.Nothing
+    }
+
+    companion object {
+        fun parse(o: JSONObject) = Pane(
+            id = o.getString("id"), name = o.optString("name"), type = o.optString("type"), dir = o.optString("dir"),
+            state = when (o.optString("state")) {
+                "idle" -> PaneState.Idle
+                "working" -> PaneState.Working
+                "blocked" -> PaneState.Blocked
+                "done" -> PaneState.Done
+                "error" -> PaneState.Error
+                else -> PaneState.Unknown
+            },
+            kind = o.optString("kind"), msg = o.optString("msg"), since = o.optLong("since"),
+            seen = o.optBoolean("seen", true), exited = o.optBoolean("exited"), code = o.optInt("code"),
+        )
+    }
+}

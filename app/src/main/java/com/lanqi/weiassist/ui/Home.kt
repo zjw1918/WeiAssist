@@ -29,12 +29,14 @@ import com.lanqi.weiassist.agent.AgentState
 
 enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
     Sessions(R.string.tab_sessions, R.drawable.ic_forum),
+    /** Only when the user turned agent workspaces on. */
+    Workspaces(R.string.tab_workspaces, R.drawable.ic_terminal),
     Providers(R.string.tab_providers, R.drawable.ic_sparkle),
     Settings(R.string.tab_settings, R.drawable.ic_settings),
 }
 
 /**
- * The signed-in app: three tabs (Sessions, AI providers, Settings) on a bottom bar. An open session
+ * The signed-in app: its tabs (Sessions, AI providers, Settings, and Workspaces when turned on) on a bottom bar. An open session
  * takes the whole screen, as a chat does; Back returns to the list. The tab is the caller's, so it
  * survives a sign-in started from the AI providers tab (which replaces this screen meanwhile).
  */
@@ -48,6 +50,9 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
         SessionScreen(vm, session)
         return
     }
+    val openPane by vm.openPane.collectAsStateWithLifecycle()
+    val workspacesOn by vm.workspacesOn.collectAsStateWithLifecycle()
+    openPane?.takeIf { workspacesOn }?.let { PaneScreen(vm, it); return }
     BackHandler(enabled = tab != Tab.Sessions) { onTab(Tab.Sessions) }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val running = sessions.count { it.status.active && !it.supervisor }
@@ -55,7 +60,7 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
             NavigationBar {
-                Tab.entries.forEach { t ->
+                Tab.entries.filter { it != Tab.Workspaces || workspacesOn }.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { onTab(t) },
                         label = { Text(stringResource(t.label)) },
@@ -73,6 +78,7 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
         Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner)) {
             when (tab) {
                 Tab.Sessions -> SessionsTab(vm, sessionList)
+                Tab.Workspaces -> if (workspacesOn) WorkspacesTab(vm) else SessionsTab(vm, sessionList)
                 Tab.Providers -> ProvidersTab(vm, s)
                 Tab.Settings -> SettingsTab(vm, s)
             }

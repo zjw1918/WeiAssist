@@ -9,9 +9,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -51,6 +53,11 @@ func fakeAgent() {
 			return
 		}
 		l = strings.TrimSpace(l)
+		if l == "stubborn" { // as agy: the end of its terminal means nothing to it
+			signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
+			fmt.Printf("\x1b]7501;state=working:msg=%s\x07", base64.StdEncoding.EncodeToString([]byte(fmt.Sprint(os.Getpid()))))
+			select {}
+		}
 		if c, ok := strings.CutPrefix(l, "exit "); ok {
 			var n int
 			fmt.Sscan(c, &n)
@@ -326,6 +333,22 @@ func TestEndings(t *testing.T) {
 	} else {
 		f.until("it says 127", func() bool { p := f.pane(a.Pane); return p != nil && p.Exited && p.Code == 127 })
 	}
+}
+
+func TestClosingEndsAnAgentThatIgnoresIt(t *testing.T) {
+	f := begin(t)
+	id := f.agent("one")
+	f.typed(id, "stubborn")
+	f.wait(id, "working")
+	var pid int
+	fmt.Sscan(f.pane(id).Msg, &pid)
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("not running", pid)
+	}
+	if _, err := call(Request{Op: "close", Pane: id}); err != nil {
+		t.Fatal(err)
+	}
+	f.until("it has ended", func() bool { return syscall.Kill(pid, 0) != nil })
 }
 
 func TestANewServerFindsThePanes(t *testing.T) {

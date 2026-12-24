@@ -1,6 +1,6 @@
 # Agent workspaces: WeiAssist as an Android agent OS
 
-Status: **design; phase 0, the phone trial, is running** (2026-12-24). [Architecture](ARCHITECTURE.md) describes what exists today.
+Status: **being built** on `feat/agent-os` (2026-12-24). [Architecture](ARCHITECTURE.md) describes what exists today.
 
 ## Goal
 
@@ -89,7 +89,8 @@ reach each other.
 It is written in Go and built for Android, and that one file runs in Termux and in Ubuntu (tested). The API carries a revision
 number and `wei api` describes it, as Rex does, so the app and `wei` can be updated separately.
 
-**tmux keeps the terminals**: screens, history, detaching. It is already a requirement and does the hard part. tmux never
+**tmux keeps the terminals**: screens, history, detaching. It is already a requirement and does the hard part. The app looks
+at a pane through an ordinary tmux client that `wei serve` runs for it, so tmux redraws everything after a reconnect. tmux never
 splits: each pane is its own tmux window and WeiAssist draws the layout, so a phone can show a pane full width and a
 tablet can show two side by side. If tmux becomes a limit, only `wei serve` has to change.
 
@@ -195,11 +196,11 @@ After a reboot nothing runs. Layout, folders and conversation ids are saved, and
 
 ## Steps
 
-Each ends with something usable, and the next starts only when it works on the Realme and the Xiaomi.
+Each ends with something usable, and the next starts only when it works on the Realme.
 
 | Phase | What | Done when |
 |---|---|---|
-| **0. Try it on the phone** | Scripts only, no app code: the four agents, `wei run`, memory, freezing | Two agents work side by side for 30 minutes with the screen off, and all report states. If not, this design changes first |
+| **0. Try it on the phone** (done) | Scripts only, no app code: the four agents, `wei run`, memory | Two agents work side by side and all report states |
 | **1. One terminal** | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
 | **2. Many agents** | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
 | **3. Working together** | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
@@ -223,8 +224,9 @@ the queue rules above one by one, `blocked` first.
 
 - **Workspaces keep running after WeiAssist is closed** (2026-12-24), as the AI gateway does, with a **Stop all** and a
   setting to end them with the app. The rule of 2026-11-09, closing the app ends everything, stays for sessions.
-- **Working with the screen off is a bonus, not a condition** (2026-12-24): people who use WeiAssist know how to keep the
-  screen on. Phase 1 doesn't wait for that test.
+- **What counts is agents working together** (2026-12-24): cooperation, messages between agents, managing them, and showing
+  it well. It has to work while WeiAssist and Termux are both alive; if Android ends them, that is fine. So no work on
+  sleep, a locked screen or surviving the system.
 
 ## Phase 0: the phone trial
 
@@ -248,5 +250,6 @@ On the Realme RMX2121 (Android 12, 8 GB), from 2026-12-24. Everything is in `~/.
 - **Memory** (PSS, with proot): Claude Code about 130–150 MB, agy 260 MB, Codex 120 MB and Pi 150 MB not yet working.
   About 2.2 GB free with two Claude Codes and agy open. 37 Termux processes, more than Android 12's limit of 32, and none
   was ended so far.
-- **Still to do:** 30 minutes with the screen off and the phone really asleep. A first run was stopped: scrcpy kept the
-  phone awake.
+- **An agent can outlive its terminal:** agy ignored the end of its tmux window and ran on unseen. `wei run` therefore
+  ends everything in the pane's session, by force after 3 s.
+- The screen-off test was dropped (see Decided). In what ran of it, 4 of 4 rounds of tasks passed.

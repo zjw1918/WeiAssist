@@ -23,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "WeiAssist"
-include(":app", ":agent", ":channels", ":phone", ":core", ":core-pi", ":core-dsh", ":core-agy", ":shell")
+include(":app", ":agent", ":channels", ":phone", ":core", ":core-pi", ":core-dsh", ":core-agy", ":shell", ":terminal", ":workspace")

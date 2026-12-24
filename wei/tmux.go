@@ -32,6 +32,10 @@ set -g prefix2 None
 unbind -a -T prefix
 unbind -T root MouseDown3Pane
 unbind -T root M-MouseDown3Pane
+unbind -T root DoubleClick1Pane
+unbind -T root TripleClick1Pane
+# Scrolling back shows no counter over the text; -e: scrolled to the end, it is live again.
+bind -T root WheelUpPane if -F '#{||:#{alternate_on},#{||:#{pane_in_mode},#{mouse_any_flag}}}' 'send -M' 'copy-mode -eH'
 # Scrolled back: typing returns to the end, and the key still arrives.
 bind -T copy-mode Any send -X cancel \; send-keys
 bind -T copy-mode-vi Any send -X cancel \; send-keys

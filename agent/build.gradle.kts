@@ -25,6 +25,7 @@ dependencies {
     api(project(":phone"))
     api(project(":shell"))
     api(project(":channels"))
+    api(project(":workspace"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.jsoup)

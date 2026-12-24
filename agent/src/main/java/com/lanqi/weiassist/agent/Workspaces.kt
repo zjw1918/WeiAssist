@@ -1,0 +1,232 @@
+package com.lanqi.weiassist.agent
+
+import android.content.Context
+import android.util.Log
+import com.lanqi.weiassist.core.SecureStore
+import com.lanqi.weiassist.workspace.Pane
+import com.lanqi.weiassist.workspace.Wei
+import com.lanqi.weiassist.workspace.WeiAddress
+import com.lanqi.weiassist.workspace.WeiException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/**
+ * Agent workspaces (docs/AGENT_OS.md): terminals in Termux where coding agents run side by side. `wei`, which comes with
+ * this app, keeps them on a tmux of its own; this class puts it there, starts it and follows its panes.
+ *
+ * Unlike sessions, panes don't end with the app, unless the user chose so ([endWithApp]). Off until the user turns it
+ * on: then nothing of it runs or is installed.
+ */
+class Workspaces(context: Context, private val termux: Termux, private val scope: CoroutineScope) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("workspaces", Context.MODE_PRIVATE)
+    private val store = SecureStore(app, "wei")
+
+    sealed interface State {
+        /** Not asked yet, or being started. */
+        data object Starting : State
+        /** Termux can't run it: [needsSetup] when its own setup is what is missing. */
+        data class Problem(val text: String, val needsSetup: Boolean) : State
+        data class On(val panes: List<Pane>) : State
+    }
+
+    private val _state = MutableStateFlow<State>(State.Starting)
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _endWithApp = MutableStateFlow(prefs.getBoolean(KEY_END_WITH_APP, false))
+    /** The user wants closing the app to end the panes too. */
+    val endWithApp: StateFlow<Boolean> = _endWithApp.asStateFlow()
+
+    private val version: String by lazy { app.assets.open("wei/version").bufferedReader().use { it.readText().trim() } }
+    private val starting = Mutex()
+    @Volatile private var known: WeiAddress? = null
+    /** Counts [wake]s: whoever waits for wei tries again. */
+    private val wakes = MutableStateFlow(0)
+
+    init {
+        scope.launch(Dispatchers.IO) { _enabled.collectLatest { on -> if (on) follow() } }
+    }
+
+    fun setEnabled(on: Boolean) {
+        if (_enabled.value == on) return
+        prefs.edit().putBoolean(KEY_ENABLED, on).apply()
+        _enabled.value = on
+        if (!on) scope.launch { stopAll() }
+    }
+
+    suspend fun setEndWithApp(on: Boolean) {
+        prefs.edit().putBoolean(KEY_END_WITH_APP, on).apply()
+        _endWithApp.value = on
+        if (termux.setupProblem() != null) return
+        // A file, so that Termux knows it too when the app is killed (Termux.watchForAppEnd).
+        termux.execute(arrayOf("-c", if (on) "mkdir -p \"$DIR\" && touch \"$DIR/end-with-app\"" else "rm -f \"$DIR/end-with-app\""), 20)
+        if (on) termux.watchForAppEnd()
+    }
+
+    /** The user looks at the workspaces: start wei if it isn't running. */
+    fun wake() { wakes.value++ }
+
+    /** Follows wei's panes for as long as the workspaces are on. It starts wei only when the user looks ([wake]). */
+    private suspend fun follow() {
+        known = known ?: saved()
+        var seen = 0 // a wake that came before this counts
+        while (true) {
+            val wanted = wakes.value != seen
+            seen = wakes.value
+            val a = if (wanted) address() else known
+            if (a != null) {
+                try {
+                    Wei.panes(a).collect { _state.value = State.On(it) }
+                } catch (e: WeiException) {
+                    Log.w(TAG, "wei: ${e.message}")
+                    known = null
+                } catch (_: IOException) {
+                }
+            }
+            // Lost while in use: it may only have been replaced, or have ended with its last pane's Termux.
+            if (_state.value is State.On) {
+                delay(1_000)
+                known?.let { k -> runCatching { Wei.panes(k).collect { _state.value = State.On(it) } } }
+                _state.value = State.Starting
+            }
+            wakes.first { it != seen }
+        }
+    }
+
+    /** Where wei listens, installed and started first if need be; null (and [state] says why) when it can't be. */
+    suspend fun address(): WeiAddress? = starting.withLock {
+        withContext(Dispatchers.IO) {
+            known?.let { k ->
+                val hello = runCatching { Wei.call(k, JSONObject().put("op", "hello")) }.getOrNull()
+                if (hello?.optString("version") == version) return@withContext k
+            }
+            start().also { known = it }
+        }
+    }
+
+    private suspend fun start(): WeiAddress? {
+        termux.setupProblem()?.let { return problem(it, needsSetup = true) }
+        var r = ask(START) ?: return problem(Termux.NO_ANSWER, needsSetup = false)
+        if (r.first == NOT_THERE) {
+            install()?.let { return problem(it, needsSetup = false) }
+            r = ask(START) ?: return problem(Termux.NO_ANSWER, needsSetup = false)
+        }
+        when (r.first) {
+            0 -> Unit
+            NO_TOOLS -> return problem("tmux and curl are missing in Termux.", needsSetup = true)
+            WRONG_PROCESSOR -> return problem("Agent workspaces need a 64-bit ARM phone.", needsSetup = false)
+            else -> return problem(r.second.trim().ifEmpty { "exit code ${r.first}" }, needsSetup = false)
+        }
+        if (_endWithApp.value) termux.watchForAppEnd()
+        val o = runCatching { JSONObject(r.second.lines().last { it.startsWith("{") }) }.getOrNull()
+            ?: return problem(r.second.trim(), needsSetup = false)
+        val a = WeiAddress(o.getInt("port"), o.getString("token"))
+        store.write("${a.port} ${a.token}")
+        return a
+    }
+
+    private fun saved(): WeiAddress? = store.read()?.split(' ')?.takeIf { it.size == 2 }?.let { (p, t) -> p.toIntOrNull()?.let { WeiAddress(it, t) } }
+
+    private fun problem(text: String, needsSetup: Boolean): WeiAddress? {
+        _state.value = State.Problem(text, needsSetup)
+        return null
+    }
+
+    /** Put this app's wei into Termux (its curl fetches it from here, once). Null, or why it failed. */
+    private suspend fun install(): String? {
+        val file = File(app.cacheDir, "wei-$version")
+        try {
+            app.assets.open("wei/wei").use { i -> file.outputStream().use(i::copyTo) }
+            val (r, ok) = LoopbackTransfer.send(file) { url -> termux.execute(arrayOf("-c", INSTALL, "bash", url, Termux.PRELUDE + "sync_lock"), 60) }
+            if (ok && r?.getInt("exitCode", -1) == 0) return null
+            r ?: return Termux.NO_ANSWER
+            return (r.getString("errmsg").orEmpty() + r.getString("stderr").orEmpty()).trim().ifEmpty { "wei could not be copied into Termux." }
+        } catch (e: IOException) {
+            return e.message ?: "wei could not be copied into Termux."
+        } finally {
+            file.delete()
+        }
+    }
+
+    private suspend fun ask(script: String): Pair<Int, String>? {
+        val r = termux.execute(arrayOf("-c", script, "bash", version), 40) ?: return null
+        if (r.getInt("err", Termux.RESULT_OK) != Termux.RESULT_OK) return 1 to r.getString("errmsg").orEmpty()
+        return r.getInt("exitCode", -1) to (r.getString("stdout").orEmpty() + r.getString("stderr").orEmpty())
+    }
+
+    private suspend fun request(o: JSONObject): Result<JSONObject> = runCatching {
+        val a = address() ?: throw IOException((state.value as? State.Problem)?.text ?: Termux.NO_ANSWER)
+        Wei.call(a, o)
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+
+    /** Open a pane running [type] (`shell`, `agy`) in [dir]; its id. */
+    suspend fun open(type: String, name: String, dir: String): Result<String> {
+        val r = request(JSONObject().put("op", "new").put("type", type).put("name", name.trim()).put("dir", dir.trim()))
+        return r.map { it.getString("pane") }
+    }
+
+    suspend fun rename(pane: String, name: String): Result<Unit> = request(JSONObject().put("op", "rename").put("pane", pane).put("name", name)).map { }
+
+    /** End a pane and what runs in it. */
+    suspend fun close(pane: String): Result<Unit> = request(JSONObject().put("op", "close").put("pane", pane)).map { }
+
+    /** End every pane, and wei. */
+    suspend fun stopAll() {
+        if (termux.setupProblem() != null) return
+        termux.execute(arrayOf("-c", STOP), 30)
+        _state.value = State.On(emptyList())
+    }
+
+    /** The user closed the app. */
+    suspend fun onAppClosed() {
+        if (_enabled.value && _endWithApp.value) stopAll()
+    }
+
+    internal companion object {
+        private const val TAG = "Workspaces"
+        private const val KEY_ENABLED = "enabled"
+        private const val KEY_END_WITH_APP = "end_with_app"
+        private const val DIR = "\${HOME}/.weiassist-os"
+        private const val NOT_THERE = 10
+        private const val NO_TOOLS = 11
+        private const val WRONG_PROCESSOR = 12
+
+        /** $1 = this app's version of wei. */
+        private val START = """
+            case "${'$'}(uname -m)" in aarch64 | arm64) ;; *) exit $WRONG_PROCESSOR ;; esac
+            command -v tmux > /dev/null && command -v curl > /dev/null || exit $NO_TOOLS
+            w="$DIR/bin/wei"
+            [ -x "${'$'}{w}" ] && [ "${'$'}("${'$'}{w}" version)" = "${'$'}{1}" ] || exit $NOT_THERE
+            exec "${'$'}{w}" start
+        """.trimIndent()
+
+        /** $1 = where to fetch wei, $2 = the script that decides whether the phone may sleep (wei runs it). */
+        private val INSTALL = """
+            umask 077
+            d="$DIR"; mkdir -p "${'$'}{d}/bin" || exit 1
+            curl -sS -f --max-time 50 -o "${'$'}{d}/bin/wei.new" "${'$'}{1}" || exit 1
+            chmod 700 "${'$'}{d}/bin/wei.new" && mv -f "${'$'}{d}/bin/wei.new" "${'$'}{d}/bin/wei" || exit 1
+            printf '%s\n' "${'$'}{2}" > "${'$'}{d}/sync-lock"
+        """.trimIndent()
+
+        /** Also for Termux's own watcher, when the app was killed. */
+        const val STOP = "[ -x \"$DIR/bin/wei\" ] && \"$DIR/bin/wei\" stop > /dev/null 2>&1"
+        const val STOP_IF_WANTED = "[ -f \"$DIR/end-with-app\" ] && { $STOP; }"
+    }
+}

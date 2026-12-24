@@ -49,6 +49,8 @@ class AgentController(context: Context) {
     val agySetup = AgySetup(appContext, termux, scope)
     /** The AI gateway: magpie, installed, updated and run in Termux (Settings → AI gateway). */
     val magpieSetup = MagpieSetup(appContext, termux, scope)
+    /** Agents side by side in terminals (the Workspaces tab, off by default). */
+    val workspaces = Workspaces(appContext, termux, scope)
     /** Antigravity (agy), run in Termux: its own account and models, so nothing of Pi's providers goes to it. */
     private val agy = com.lanqi.weiassist.agy.AgyEngine(
         launch = { port, secret -> termux.launchAgy(port, secret) },
@@ -790,6 +792,7 @@ class AgentController(context: Context) {
             termux.stopAllJobs()
             termux.stopDsh()
             termux.stopAgy()
+            workspaces.onAppClosed()
         }
     }
 
