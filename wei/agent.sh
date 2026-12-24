@@ -6,7 +6,9 @@ set -o pipefail
 kind="$1"; shift
 say() { printf '\033[1;36m%s\033[0m\n' "$*"; }
 die() { printf '\033[1;31m%s\033[0m\n' "$*"; exit 1; }
-guide="$(cat "$WEI_HOME/guide.md")"
+# How to work with the other panes. As a file, not as text: an agent tells wei how to continue its conversation
+# (OSC 7577) by its command line, and one with line breaks, or a long one, can't be told.
+guide="$WEI_HOME/guide.md"
 
 # ---- in Ubuntu ----
 if [ "$WEI_INSIDE" = 1 ]; then
@@ -24,8 +26,18 @@ if [ "$WEI_INSIDE" = 1 ]; then
 			say "Installing Claude Code with Anthropic's installer…"
 			curl -fsSL https://claude.ai/install.sh | bash || die "Claude Code could not be installed."
 		fi
+		# It doesn't tell how it can be continued, so its conversation gets an id here, and wei is told (OSC 7577).
+		if [ "$1" = --resume ]; then
+			ls /root/.claude/projects/*/"$2.jsonl" > /dev/null 2>&1 || set -- --session-id "$2" # nothing was said in it yet
+		else
+			id="$(cat /proc/sys/kernel/random/uuid)"; set -- --session-id "$id" "$@"
+			b() { printf %s "$1" | base64 -w0; }
+			body="pid=$$:time=$(date +%s):argv=$(b claude),$(b --resume),$(b "$id")"
+			printf '\033]7577;%s:mac=%s\033\\' "$body" "$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256sum | cut -c1-64)"
+		fi
+		unset OSC7577_TOKEN
 		# Talking to the other panes needs no permission each time; starting and ending them does, like everything else.
-		exec claude --append-system-prompt "$guide" --settings '{"permissions":{"allow":["Bash(wei ls:*)","Bash(wei ask:*)","Bash(wei send:*)","Bash(wei reply:*)","Bash(wei read:*)","Bash(wei wait:*)"]}}' "$@" ;;
+		exec claude --append-system-prompt-file "$guide" --settings '{"permissions":{"allow":["Bash(wei ls:*)","Bash(wei ask:*)","Bash(wei send:*)","Bash(wei reply:*)","Bash(wei read:*)","Bash(wei wait:*)"]}}' "$@" ;;
 	shell) exec bash -l ;;
 	esac
 	die "Unknown agent: $kind"
@@ -52,7 +64,7 @@ agy)
 	[ -x "$HOME/.local/bin/agy" ] || die "Antigravity is not installed: set it up in WeiAssist → Settings."
 	# It reads skills from the folders it is given, for this launch only.
 	s="$WEI_HOME/skill/.agents/skills/wei"; mkdir -p "$s"
-	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one.\n---\n%s\n' "$guide" > "$s/SKILL.md"
+	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one.\n---\n%s\n' "$(cat "$guide")" > "$s/SKILL.md"
 	exec "$HOME/.local/bin/agy" --add-dir "$WEI_HOME/skill" "$@" ;;
 pi)
 	if ! command -v pi > /dev/null; then
@@ -75,12 +87,7 @@ codex)
 	command -v proot > /dev/null || packages proot || die "Termux could not install proot."
 	# Its sandbox needs what Android doesn't let programs do, so no command runs in it. The sandbox stays on nevertheless:
 	# then Codex has to ask the user before it runs one without.
-	guide="$guide
-
-This phone can't run Codex's sandbox: a command in it fails with \"error building bubblewrap command\". So request escalated permissions for every command from the start, \`wei\` included, with a short justification; for harmless ones, propose a prefix rule the user can allow for good."
-	# As a TOML string: JSON's quoting is TOML's too.
-	q="$(node -p 'JSON.stringify(process.argv[1])' "$guide")"
-	set -- -c "developer_instructions=$q" "$@"
+	set -- -c 'developer_instructions="You run in a WeiAssist workspace on an Android phone, beside other coding agents. Run `wei guide` before you message, ask or start one, or answer one. The sandbox does not work on this phone: a command in it fails with an error about bubblewrap. So request escalated permissions for every command from the start, `wei` included, with a short justification; for harmless ones, propose a prefix rule the user can allow for good."' "$@"
 	# And it asks the user: by default it turns such requests down itself, unseen. The user's own settings win.
 	for o in 'approval_policy="on-request"' 'approvals_reviewer="user"'; do
 		grep -qsE "^[[:space:]]*${o%%=*}[[:space:]]*=" "${CODEX_HOME:-$HOME/.codex}/config.toml" || set -- -c "$o" "$@"
@@ -99,6 +106,6 @@ if ! proot-distro login ubuntu -- true > /dev/null 2>&1; then
 	proot-distro install ubuntu || die "Ubuntu could not be installed. If Docker Hub is blocked on your network, set up DeepSeek Harness in WeiAssist → Settings first: it gets Ubuntu from a mirror."
 fi
 # See dsh-host/termux/setup-proot.sh: some networks refuse IPv6 lookups, and glibc then fails the whole lookup.
-exec proot-distro login ubuntu --work-dir "$PWD" -- env WEI_INSIDE=1 WEI_HOME="$WEI_HOME" WEI_PANE="$WEI_PANE" \
+exec proot-distro login ubuntu --work-dir "$PWD" -- env WEI_INSIDE=1 WEI_HOME="$WEI_HOME" WEI_PANE="$WEI_PANE" OSC7577_TOKEN="$OSC7577_TOKEN" \
 	TERM="$TERM" COLORTERM=truecolor LANG=C.UTF-8 \
 	bash -c 'grep -q no-aaaa /etc/resolv.conf 2> /dev/null || echo "options no-aaaa" >> /etc/resolv.conf; exec bash "$0" "$@"' "$WEI_HOME/agent.sh" "$kind" "$@"

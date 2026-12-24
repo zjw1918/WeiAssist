@@ -101,6 +101,10 @@ func fakeAgent() {
 			state("working")
 			wei(strings.Split(rest, "|")...)
 			state("done")
+		case "resumable": // as Claude Code, Codex and Pi, once there is a conversation
+			body := fmt.Sprintf("pid=1:time=%d:argv=%s,%s,%s", time.Now().Unix(), base64.StdEncoding.EncodeToString([]byte("pi")), base64.StdEncoding.EncodeToString([]byte("--session")), base64.StdEncoding.EncodeToString([]byte(rest)))
+			mac := sha256.Sum256([]byte(body + ":" + os.Getenv("OSC7577_TOKEN")))
+			fmt.Printf("\x1b]7577;%s:mac=%s\x1b\\", body, hex.EncodeToString(mac[:]))
 		case "stubborn": // as agy: the end of its terminal means nothing to it
 			signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
 			state("working:msg=" + base64.StdEncoding.EncodeToString([]byte(fmt.Sprint(os.Getpid()))))
@@ -672,18 +676,79 @@ func TestStartingAgainAfterTermuxEnded(t *testing.T) {
 }
 
 func TestResumeIsTheProgramsOwnWord(t *testing.T) {
-	// The example of the specification has another token; this one is made the same way.
-	body := "pid=1:time=2:argv=" + base64.StdEncoding.EncodeToString([]byte("claude")) + "," + base64.StdEncoding.EncodeToString([]byte("--resume")) + "," + base64.StdEncoding.EncodeToString([]byte("abc"))
-	mac := sha256.Sum256([]byte(body + ":secret"))
-	osc := "7577;" + body + ":mac=" + hex.EncodeToString(mac[:])
-	if got, ok := parseResume(osc, "secret"); !ok || !slices.Equal(got, []string{"--resume", "abc"}) {
+	now := time.Now()
+	report := func(at time.Time, rest string, argv ...string) string {
+		for i := range argv {
+			argv[i] = base64.StdEncoding.EncodeToString([]byte(argv[i]))
+		}
+		body := fmt.Sprintf("pid=1:time=%d:%s%s", at.Unix(), rest, strings.Join(argv, ","))
+		mac := sha256.Sum256([]byte(body + ":secret"))
+		return "7577;" + body + ":mac=" + hex.EncodeToString(mac[:])
+	}
+	good := report(now, "argv=", "claude", "--resume", "abc")
+	if got, _, ok := parseResume(good, "secret", now); !ok || !slices.Equal(got, []string{"claude", "--resume", "abc"}) {
 		t.Error(got, ok)
 	}
-	if _, ok := parseResume(osc, "other"); ok {
+	if got, _, ok := parseResume(report(now, "clear=1"), "secret", now); !ok || got == nil || len(got) != 0 {
+		t.Error("clear", got, ok)
+	}
+	for what, osc := range map[string]string{
+		"old": report(now.Add(-time.Hour), "argv=", "claude"), "changed": strings.Replace(good, "pid=1", "pid=2", 1), "a control character": report(now, "argv=", "a\nb"),
+		"twice": report(now, "argv=YQ==:argv=", "b"), "another": "7501;state=done",
+	} {
+		if _, _, ok := parseResume(osc, "secret", now); ok {
+			t.Error("taken:", what)
+		}
+	}
+	if _, _, ok := parseResume(good, "other", now); ok {
 		t.Error("anyone could say it")
 	}
-	if _, ok := parseResume("7501;state=done", "secret"); ok {
-		t.Error("not a resume")
+}
+
+func TestTheListKnowsHowToContinue(t *testing.T) {
+	f := begin(t)
+	self, _ := os.Executable()
+	a, err := call(Request{Op: "new", Type: "pi", Name: "pia", Cmd: []string{self, "fake-agent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wait(a.Pane, "idle")
+	f.typed(a.Pane, "resumable 01a2-b3")
+	f.until("it is listed", func() bool { return slices.Equal(f.pane(a.Pane).Resume, []string{"--session", "01a2-b3"}) })
+}
+
+func TestCodexConversationIsKnownByItsFile(t *testing.T) {
+	for path, want := range map[string]string{
+		"/h/.codex/sessions/2026/12/24/rollout-2026-12-24T17-49-05-01a2a92b-bbc5-7f52-993b-497e80fab3d4.jsonl": "01a2a92b-bbc5-7f52-993b-497e80fab3d4",
+		"/h/.codex/thread-writer-locks/01a2a92b-bbc5-7f52-993b-497e80fab3d4.lock":                              "",
+		"/h/.codex/sessions/2026/12/24/rollout-2026-12-24T17-49-05-x.jsonl":                                    "",
+	} {
+		got := ""
+		if m := codexSession.FindStringSubmatch(path); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Error(path, got)
+		}
+	}
+}
+
+func TestOnlyTheConversationComesBack(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		argv []string
+		want []string
+	}{
+		{"claude", []string{"/x/claude", "--dangerously-skip-permissions", "--resume", "1-2"}, []string{"--resume", "1-2"}},
+		{"codex", []string{"codex", "resume", "01a2"}, []string{"resume", "01a2"}},
+		{"pi", []string{"node", "/x/cli.js", "--session", "/s/a.jsonl"}, []string{"--session", "/s/a.jsonl"}},
+		{"claude", []string{"claude", "--resume", "--dangerously-skip-permissions"}, nil},
+		{"claude", []string{"claude", "--resume"}, nil},
+		{"shell", []string{"bash", "resume", "x"}, nil},
+	} {
+		if got := resumeArgs(c.kind, c.argv); !slices.Equal(got, c.want) {
+			t.Errorf("%v: %v", c.argv, got)
+		}
 	}
 }
 

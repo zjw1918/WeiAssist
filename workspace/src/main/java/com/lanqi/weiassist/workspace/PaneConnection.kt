@@ -42,11 +42,19 @@ class PaneConnection(
     /** Frames to send. Emptied at each new connection: keys typed at a dead one must not arrive minutes later. */
     private val out = Channel<ByteArray>(Channel.UNLIMITED)
 
+    private val shown = MutableStateFlow(true)
+    /**
+     * Whether the user can see it. While they can't there is no connection: wei takes a connected pane as looked at, and
+     * would not call what finished there news. tmux draws it all again afterwards.
+     */
+    fun show(on: Boolean) { shown.value = on }
+
     init {
         scope.launch(Dispatchers.IO) {
             size.filterNotNull().first() // the terminal is on screen
             var wait = FIRST_WAIT_MS
             while (true) {
+                shown.first { it }
                 val began = System.nanoTime()
                 val again = try {
                     address()?.let { connect(it) } ?: true
@@ -81,7 +89,7 @@ class PaneConnection(
         val at = size.value!!
         val (s, input) = Wei.open(address, JSONObject().put("op", "attach").put("pane", pane).put("cols", at.first).put("rows", at.second))
         // Closing the socket is what ends a blocked read when this is cancelled.
-        val closer = launch { try { kotlinx.coroutines.awaitCancellation() } finally { s.close() } }
+        val closer = launch { try { shown.first { !it } } finally { s.close() } }
         try {
             Wei.answer(input)
             s.soTimeout = 0

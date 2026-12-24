@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.AppViewModel
 import com.lanqi.weiassist.R
@@ -265,6 +266,7 @@ private fun PaneBox(vm: AppViewModel, p: Pane, terminals: MutableMap<String, Pan
                 terminals[p.id] = terminal
                 onDispose { if (terminals[p.id] === terminal) terminals.remove(p.id); terminal.close() }
             }
+            LifecycleStartEffect(terminal) { terminal.connection.show(true); onStopOrDispose { terminal.connection.show(false) } }
             LaunchedEffect(focused) { if (focused) terminal.view.requestFocus() }
             val status by terminal.connection.status.collectAsStateWithLifecycle()
             Box(Modifier.weight(1f).fillMaxWidth()) {

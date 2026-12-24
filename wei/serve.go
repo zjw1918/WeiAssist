@@ -378,7 +378,7 @@ func (s *server) open(q Request) (string, error) {
 	h := os.Getenv("HOME")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := &Pane{ID: "p" + randomHex(4), Type: q.Type, Cmd: q.Cmd, Resume: q.Resume, Tab: q.Tab, Created: time.Now().Unix()}
+	p := &Pane{ID: "p" + randomHex(4), Type: q.Type, Cmd: q.Cmd, Tab: q.Tab, Created: time.Now().Unix()}
 	if p.Type == "" {
 		p.Type = "command"
 	}
@@ -837,8 +837,8 @@ func (s *server) report(r *bufio.Reader, q Request) {
 			s.mu.Lock()
 			// A dead pane says nothing: this can only be a late word from before.
 			if p := s.find(q.Pane); p != nil && !p.gone() {
-				if len(q.Resume) > 0 && !slices.Equal(p.Resume, q.Resume) {
-					p.Resume = q.Resume
+				if args := resumeArgs(p.Type, q.Resume); len(q.Resume) > 0 && !slices.Equal(p.Resume, args) {
+					p.Resume = args
 					s.changed()
 				}
 				if before := p.State; p.Status != *q.Status {

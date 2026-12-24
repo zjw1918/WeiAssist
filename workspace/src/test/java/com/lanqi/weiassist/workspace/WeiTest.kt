@@ -144,6 +144,21 @@ class WeiTest {
         assertEquals(-1, one.input.read())
     }
 
+    @Test fun outOfSightThereIsNoConnection() = runBlocking {
+        val c = PaneConnection(scope, "p1", { address }) { }
+        c.resize(40, 20)
+        val one = accept(); one.line("""{"pane":"p1"}""")
+        withTimeout(5000) { c.status.first { it == PaneConnection.Status.Connected } }
+        c.show(false)
+        assertEquals(-1, one.input.read())
+        server.soTimeout = 700
+        assertTrue("it connected again", runCatching { server.accept() }.isFailure)
+        c.show(true)
+        accept().line("""{"pane":"p1"}""")
+        withTimeout(5000) { c.status.first { it == PaneConnection.Status.Connected } }
+        Unit
+    }
+
     @Test fun theListFollowsChangesUntilTheConnectionEnds() = runBlocking {
         val seen = Seen()
         kotlin.concurrent.thread {

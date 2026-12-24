@@ -5,7 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -110,10 +114,11 @@ func parseStatus(osc string) (st Status, ok bool) {
 	return
 }
 
-// parseResume reads how to continue the program (OSC 7577, https://www.superlogical.com/rex/docs/build/program-resume): the
-// arguments after its name. Only what the program itself said counts: it is signed with the token it was started with, so
-// a file that contains such a sequence can't choose what is run later. An empty list: there is nothing to continue.
-func parseResume(osc, token string) (args []string, ok bool) {
+// parseResume reads the command that continues the program (OSC 7577,
+// https://www.superlogical.com/rex/docs/build/program-resume); none for a program that has nothing to continue. Only what
+// the program itself says now counts: a report is signed with the token it was started with, and out of date soon, so a
+// file that contains such a sequence can't choose what is run later.
+func parseResume(osc, token string, now time.Time) (argv []string, at int64, ok bool) {
 	rest, is := strings.CutPrefix(osc, "7577;")
 	i := strings.LastIndex(rest, ":mac=")
 	if !is || i < 0 {
@@ -124,22 +129,44 @@ func parseResume(osc, token string) (args []string, ok bool) {
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(want[:])), []byte(mac)) != 1 {
 		return
 	}
-	args = []string{}
+	keys := map[string]string{}
 	for _, f := range strings.Split(body, ":") {
 		k, v, _ := strings.Cut(f, "=")
-		if k != "argv" {
-			continue
+		if _, twice := keys[k]; twice {
+			return
 		}
-		for _, a := range strings.Split(v, ",") {
-			b, err := base64.StdEncoding.DecodeString(a)
-			if err != nil {
-				return nil, false
-			}
-			args = append(args, string(b))
-		}
-		args = args[1:] // its name; wei knows how to start it
+		keys[k] = v
 	}
-	return args, true
+	at, err := strconv.ParseInt(keys["time"], 10, 64)
+	if err != nil || now.Sub(time.Unix(at, 0)).Abs() > time.Minute {
+		return nil, 0, false
+	}
+	argv = []string{}
+	if keys["clear"] == "1" {
+		return argv, at, true
+	}
+	for _, a := range strings.Split(keys["argv"], ",") {
+		b, err := base64.StdEncoding.DecodeString(a)
+		if err != nil || plain(string(b)) != string(b) {
+			return nil, 0, false
+		}
+		argv = append(argv, string(b))
+	}
+	return argv, at, true
+}
+
+var conversation = regexp.MustCompile(`^[A-Za-z0-9/._][A-Za-z0-9/._-]*$`)
+
+// resumeArgs takes from an agent's resume command only what names its conversation: wei knows how to start it, and
+// nothing else in there, such as a looser permission mode, should come back by itself.
+func resumeArgs(kind string, argv []string) []string {
+	flags := map[string][]string{"claude": {"--resume"}, "codex": {"resume"}, "pi": {"--session", "--session-id"}}[kind]
+	for i, a := range argv {
+		if i+1 < len(argv) && slices.Contains(flags, a) && conversation.MatchString(argv[i+1]) {
+			return []string{a, argv[i+1]}
+		}
+	}
+	return nil
 }
 
 // plain makes an agent's text safe to show: one line, no control characters, not too long.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ func run(pane string, args []string) int {
 	}
 	cmd := exec.Command(path, args[1:]...)
 	token := randomHex(16)
+	var reported int64 // when the last resume command taken was made
 	cmd.Env = append(cleanEnv(), "WEI_PANE="+pane, "WEI_HOME="+home(), "OSC7577_TOKEN="+token)
 	f, err := pty.Start(cmd)
 	if err != nil {
@@ -67,8 +69,13 @@ func run(pane string, args []string) int {
 				if osc == statusQuery {
 					_, _ = io.WriteString(f, statusReply)
 				} else if st, ok := parseStatus(osc); ok {
-					rep.set(st, nil)
-				} else if argv, ok := parseResume(osc, token); ok {
+					var resume []string
+					if st.State == "done" && reported == 0 {
+						resume = codexResume(cmd.Process.Pid)
+					}
+					rep.set(st, resume)
+				} else if argv, at, ok := parseResume(osc, token, time.Now()); ok && at >= reported {
+					reported = at
 					rep.set(rep.now(), argv)
 				}
 			})
@@ -111,6 +118,13 @@ func endFamily(leader int, ended <-chan struct{}) {
 // signalSession reaches every process of the session leader started: a shell's jobs have process groups of their own.
 func signalSession(leader int, sig syscall.Signal) {
 	_ = syscall.Kill(-leader, sig)
+	for _, pid := range session(leader) {
+		_ = syscall.Kill(pid, sig)
+	}
+}
+
+// session is every process of the session leader started (none where there is no /proc).
+func session(leader int) (pids []int) {
 	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
 	for _, f := range stats {
 		b, err := os.ReadFile(f)
@@ -121,9 +135,32 @@ func signalSession(leader int, sig syscall.Signal) {
 		s := string(b)
 		rest := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
 		if pid, _ := strconv.Atoi(strings.Fields(s)[0]); len(rest) > 3 && rest[3] == strconv.Itoa(leader) && pid > 1 {
-			_ = syscall.Kill(pid, sig)
+			pids = append(pids, pid)
 		}
 	}
+	return
+}
+
+var codexSession = regexp.MustCompile(`/sessions/.*/rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$`)
+
+// codexResume is how to continue the Codex in this pane, which doesn't say it here: it holds its conversation's file open.
+// With several (its own helpers have some too), the oldest is the user's.
+func codexResume(leader int) []string {
+	oldest := ""
+	for _, pid := range session(leader) {
+		fds, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
+		for _, fd := range fds {
+			if to, err := os.Readlink(fd); err == nil {
+				if m := codexSession.FindStringSubmatch(to); m != nil && (oldest == "" || m[1] < oldest) { // UUIDv7: in order of time
+					oldest = m[1]
+				}
+			}
+		}
+	}
+	if oldest == "" {
+		return nil
+	}
+	return []string{"codex", "resume", oldest}
 }
 
 // cleanEnv is the environment without what belongs to tmux or to a WeiAssist session: closing the app ends every process
@@ -159,7 +196,7 @@ func newReporter(pane string) *reporter {
 
 func (r *reporter) now() Status { r.mu.Lock(); defer r.mu.Unlock(); return r.cur }
 
-// set is the agent's new status, and, unless nil, the arguments that continue its conversation.
+// set is the agent's new status, and, unless nil, the command that continues its conversation.
 func (r *reporter) set(s Status, resume []string) {
 	r.mu.Lock()
 	r.cur = s
