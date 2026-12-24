@@ -118,14 +118,25 @@ in_ubuntu() { proot-distro login ubuntu --termux-home -- env NODE_VERSION="$NODE
 
 step node "Node $NODE_VERSION in Ubuntu"
 in_ubuntu '
-	if ! command -v node > /dev/null || [ "$(node -v)" != "$NODE_VERSION" ]; then
+	# npm must load too: setups before this one unpacked a new Node over the old one, and what was left of the old npm
+	# (minipass-flush/node_modules) broke the new one. `npm --version` still works then; loading its cache does not.
+	npm_loads() { node -e "require(\"/usr/local/lib/node_modules/npm/node_modules/cacache\")" > /dev/null 2>&1; }
+	if ! command -v node > /dev/null || [ "$(node -v)" != "$NODE_VERSION" ] || ! npm_loads; then
 		# With the China mirrors, Ubuntu'"'"'s packages too (ports.ubuntu.com is slow there). http: a minimal Ubuntu has no
 		# CA certificates yet; apt checks the packages'"'"' signatures itself.
 		case "$NODE_MIRROR" in *npmmirror*)
 			sed -i "s#http://ports.ubuntu.com/ubuntu-ports#http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports#g" /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2> /dev/null || true ;;
 		esac
 		command -v curl > /dev/null && command -v xz > /dev/null || { apt-get update -y && apt-get install -y curl ca-certificates xz-utils; }
-		curl -fsSL "$NODE_MIRROR/$NODE_VERSION/node-$NODE_VERSION-linux-arm64.tar.xz" | tar -xJ -C /usr/local --strip-components=1
+		# Unpacked beside it first, so a failed download changes nothing. Then the old npm and corepack go as a whole:
+		# unpacking over them would keep files the new ones no longer have. (dsh may be running: its node is replaced, not
+		# written into.)
+		new=/usr/local/.node-new
+		rm -rf "$new" && mkdir -p "$new"
+		curl -fsSL "$NODE_MIRROR/$NODE_VERSION/node-$NODE_VERSION-linux-arm64.tar.xz" | tar -xJ -C "$new" --strip-components=1
+		rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack
+		cp -a --remove-destination "$new/." /usr/local/
+		rm -rf "$new"
 	fi
 	node -v
 	node -p "\"platform: \" + process.platform + \"-\" + process.arch"
