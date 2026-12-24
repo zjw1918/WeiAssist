@@ -35,12 +35,19 @@ type server struct {
 	subs    map[chan struct{}]bool
 	quit    chan struct{}
 	once    sync.Once
+
+	workspaces  []*Workspace
+	messages    []*Message
+	lastMessage int
+	between     map[[2]string]int // messages between two panes since the user last typed to one of them
 }
 
 type saved struct {
-	Token string  `json:"token"`
-	Port  int     `json:"port"`
-	Panes []*Pane `json:"panes"`
+	Token      string       `json:"token"`
+	Port       int          `json:"port"`
+	Workspaces []*Workspace `json:"workspaces"`
+	Panes      []*Pane      `json:"panes"`
+	Messages   []*Message   `json:"messages"`
 }
 
 func statePath() string { return filepath.Join(home(), "state.json") }
@@ -64,7 +71,7 @@ func serve() error {
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("already running")
 	}
-	s := &server{viewers: map[*viewer]bool{}, subs: map[chan struct{}]bool{}, quit: make(chan struct{})}
+	s := &server{viewers: map[*viewer]bool{}, subs: map[chan struct{}]bool{}, between: map[[2]string]int{}, quit: make(chan struct{})}
 	var old saved
 	if b, err := os.ReadFile(statePath()); err == nil {
 		if err := json.Unmarshal(b, &old); err != nil {
@@ -73,7 +80,26 @@ func serve() error {
 			_ = os.Rename(statePath(), statePath()+".bad")
 		}
 	}
-	s.token, s.panes = old.Token, old.Panes
+	s.token, s.workspaces, s.panes, s.messages = old.Token, old.Workspaces, old.Panes, old.Messages
+	for _, p := range s.panes {
+		p.Status, p.Since, p.Queued, p.Typing = Status{}, 0, 0, false
+		if s.workspace(p.Workspace) == nil {
+			p.Workspace = s.workspaceFor(p.Dir).ID
+		}
+		if p.Tab == "" {
+			p.Tab = "t" + randomHex(4)
+		}
+	}
+	for _, m := range s.messages {
+		s.lastMessage = max(s.lastMessage, m.ID)
+		// Whoever waited for these is gone with the old server; an answer still finds its way as a message.
+		if p := s.find(m.To); p != nil && m.Kind == "ask" && m.State == "delivered" {
+			p.asked = m
+		}
+	}
+	if err := writeFiles(); err != nil {
+		return err
+	}
 	if s.token == "" {
 		s.token = randomHex(24)
 	}
@@ -151,11 +177,44 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.events(c)
 	case "new":
 		id, err := s.open(q)
-		s.reply(c, Answer{Pane: id}, err)
+		s.say(c, Answer{Pane: id}, err)
 	case "rename":
-		s.reply(c, Answer{Pane: q.Pane}, s.rename(q.Pane, q.Name))
+		s.say(c, Answer{Pane: q.Pane}, s.rename(q.Pane, q.Name))
 	case "close":
-		s.reply(c, Answer{Pane: q.Pane}, s.close(q.Pane))
+		s.say(c, Answer{Pane: q.Pane}, s.close(q))
+	case "again":
+		s.say(c, Answer{Pane: q.Pane}, s.again(q.Pane))
+	case "move":
+		s.say(c, Answer{Pane: q.Pane}, s.move(q.Pane, q.Tab))
+	case "workspace":
+		id, err := s.setWorkspace(q)
+		s.say(c, Answer{Workspace: id}, err)
+	case "workspace-close":
+		s.say(c, Answer{Workspace: q.Workspace}, s.closeWorkspace(q.Workspace))
+	case "ask", "send":
+		s.ask(c, r, q)
+	case "reply":
+		s.say(c, Answer{}, s.withPane(q.From, q.From, func(p *Pane) error { return s.reply(p, q.Text) }))
+	case "type":
+		s.say(c, Answer{}, s.withPane(q.From, q.Pane, func(p *Pane) error {
+			if p.agent() {
+				return fmt.Errorf("%s is an agent: use wei ask or wei send", p.Name)
+			}
+			if err := tmuxPaste(p.ID, clean(q.Text)); err != nil {
+				return err
+			}
+			_, err := tmux("send-keys", "-t", "=wei:="+p.ID, "Enter")
+			return err
+		}))
+	case "read":
+		text := ""
+		err := s.withPane(q.From, q.Pane, func(p *Pane) (err error) {
+			text, err = tmuxRead(p.ID, min(max(q.Lines, 1), 2000))
+			return
+		})
+		s.say(c, Answer{Text: text}, err)
+	case "wait":
+		s.wait(c, r, q)
 	case "attach":
 		s.attach(c, r, q)
 	case "report":
@@ -177,7 +236,7 @@ func (s *server) handle(c net.Conn, needToken bool) {
 	}
 }
 
-func (s *server) reply(c net.Conn, a Answer, err error) {
+func (s *server) say(c net.Conn, a Answer, err error) {
 	if err != nil {
 		a = Answer{Error: err.Error()}
 	}
@@ -197,15 +256,29 @@ func (s *server) find(id string) *Pane { // locked
 
 func (s *server) snapshot() Answer { // locked
 	a := Answer{Revision: apiRevision, Panes: []Pane{}}
+	for _, w := range s.workspaces {
+		a.Workspaces = append(a.Workspaces, *w)
+	}
 	for _, p := range s.panes {
+		p.Queued = 0
+		for _, m := range s.messages {
+			if m.To == p.ID && m.State == "queued" {
+				p.Queued++
+			}
+		}
+		p.Typing = p.draft > 0
 		a.Panes = append(a.Panes, *p)
 	}
+	for _, m := range s.messages {
+		a.Messages = append(a.Messages, m.short())
+	}
+	a.Agents = installed()
 	return a
 }
 
 // changed saves the list and tells whoever follows it.
 func (s *server) changed() { // locked
-	b, _ := json.MarshalIndent(saved{s.token, s.port, s.panes}, "", "\t")
+	b, _ := json.MarshalIndent(saved{s.token, s.port, s.workspaces, s.panes, s.messages}, "", "\t")
 	tmp := statePath() + ".new"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		log.Print(err)
@@ -235,30 +308,40 @@ func syncLock() {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-// reconcile compares the list with what tmux has: a pane whose program ended well is over; one that failed stays, with
-// what it printed, until the user closes it.
+// reconcile compares the list with what tmux has. A pane whose program ended well is over; one that failed stays, with
+// what it printed, until the user closes it; one that vanished with tmux (Android ended Termux) can be started again.
 func (s *server) reconcile() { // locked
 	have, ok := tmuxWindows()
 	if !ok {
 		return
 	}
-	before := len(s.panes)
 	changed := false
 	for _, p := range slices.Clone(s.panes) {
 		w, there := have[p.ID]
 		switch {
-		case !there || w.dead && w.code == 0:
+		case p.Stopped:
+		case !there:
+			s.orphaned(p)
+			p.Stopped, p.Exited, p.Status, p.Since, p.Seen, p.draft = true, false, Status{}, time.Now().Unix(), true, 0
+			changed = true
+		case w.dead && w.code == 0:
 			s.drop(p)
 			changed = true
 		case w.dead && !p.Exited:
-			p.Exited, p.Code, p.Status, p.Since, p.Seen = true, w.code, Status{}, time.Now().Unix(), s.watched(p.ID)
+			s.orphaned(p)
+			p.Exited, p.Code, p.Status, p.Since, p.Seen, p.draft = true, w.code, Status{}, time.Now().Unix(), s.watched(p.ID), 0
 			changed = true
 		}
 	}
 	if changed {
 		s.changed()
+		s.lockIfIdle()
 	}
-	if before > 0 && len(s.panes) == 0 {
+}
+
+// lockIfIdle lets the phone sleep again once no pane is left.
+func (s *server) lockIfIdle() { // locked
+	if !slices.ContainsFunc(s.panes, func(p *Pane) bool { return !p.Stopped }) {
 		go syncLock()
 	}
 }
@@ -270,7 +353,10 @@ func (s *server) drop(p *Pane) { // locked
 			v.end()
 		}
 	}
-	tmuxClose(p.ID)
+	s.orphaned(p)
+	if !p.Stopped {
+		tmuxClose(p.ID)
+	}
 	s.panes = slices.DeleteFunc(s.panes, func(o *Pane) bool { return o == p })
 }
 
@@ -283,43 +369,78 @@ func (s *server) watched(id string) bool { // locked
 	return false
 }
 
+const (
+	maxAgents = 4  // alive at once, when an agent starts them; the user may start more
+	maxPanes  = 24 // of any kind
+)
+
 func (s *server) open(q Request) (string, error) {
-	args := q.Cmd
-	if len(args) == 0 {
-		var err error
-		if args, err = profile(q.Type); err != nil {
-			return "", err
+	h := os.Getenv("HOME")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := &Pane{ID: "p" + randomHex(4), Type: q.Type, Cmd: q.Cmd, Resume: q.Resume, Tab: q.Tab, Created: time.Now().Unix()}
+	if p.Type == "" {
+		p.Type = "command"
+	}
+	from := s.lookup(q.From, "")
+	if q.From != "" {
+		if from == nil {
+			return "", errNoPane
+		}
+		if from.agent() { // a shell is the user's
+			p.Parent = from.ID
+		}
+		if q.Workspace == "" {
+			q.Workspace = from.Workspace
+		}
+		if q.Dir == "" {
+			q.Dir = from.Dir
 		}
 	}
-	if q.Type == "" {
-		q.Type = "command"
+	if len(s.panes) >= maxPanes {
+		return "", errors.New("too many panes are open; close some first")
 	}
-	h := os.Getenv("HOME")
+	if p.Parent != "" && p.agent() {
+		if from.Parent != "" {
+			return "", errors.New("you were started by an agent yourself, so you can't start another; ask the one that started you")
+		}
+		n := 0
+		for _, o := range s.panes {
+			if o.agent() && !o.gone() {
+				n++
+			}
+		}
+		if n >= maxAgents {
+			return "", fmt.Errorf("%d agents are running already, which is the limit on this phone; use one of them, or close one", n)
+		}
+	}
+	w := s.workspace(q.Workspace)
+	if w == nil && q.Workspace != "" {
+		return "", errors.New("there is no such workspace")
+	}
 	dir := q.Dir
-	switch {
-	case dir == "" || dir == "~":
-		dir = h
-	case strings.HasPrefix(dir, "~/"):
-		dir = filepath.Join(h, dir[2:])
-	case !filepath.IsAbs(dir):
-		return "", errors.New("the folder must begin with / or ~/")
+	if dir == "" && w != nil {
+		dir = w.Dir
+	}
+	dir, err := expand(dir, h)
+	if err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
+	if w == nil {
+		w = s.workspaceFor(dir)
 	}
-	cols, rows := q.Cols, q.Rows
-	if cols < 2 || rows < 2 || cols > 1000 || rows > 1000 {
-		cols, rows = 80, 24
+	p.Dir, p.Workspace = dir, w.ID
+	if t := s.lookup(p.Tab, ""); t != nil { // a pane named: beside it
+		p.Tab = t.Tab
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := &Pane{ID: "p" + randomHex(4), Type: q.Type, Dir: dir, Cmd: q.Cmd, Created: time.Now().Unix(), Since: time.Now().Unix(), Seen: true}
-	p.Name = s.freeName(q.Name, q.Type)
-	if err := tmuxOpen(p.ID, dir, cols, rows, append([]string{self, "run", p.ID, "--"}, args...)); err != nil {
+	if !slices.ContainsFunc(s.panes, func(o *Pane) bool { return o.Tab == p.Tab && o.Workspace == p.Workspace }) {
+		p.Tab = "t" + randomHex(4)
+	}
+	p.Name = s.freeName(q.Name, p.Type)
+	if err := s.launch(p, q.Cols, q.Rows); err != nil {
 		return "", err
 	}
 	s.panes = append(s.panes, p)
@@ -328,6 +449,297 @@ func (s *server) open(q Request) (string, error) {
 		go syncLock()
 	}
 	return p.ID, nil
+}
+
+func expand(dir, h string) (string, error) {
+	switch {
+	case dir == "" || dir == "~":
+		return h, nil
+	case strings.HasPrefix(dir, "~/"):
+		return filepath.Join(h, dir[2:]), nil
+	case !filepath.IsAbs(dir):
+		return "", errors.New("the folder must begin with / or ~/")
+	}
+	return filepath.Clean(dir), nil
+}
+
+// launch starts a pane's program, in a new tmux window.
+func (s *server) launch(p *Pane, cols, rows int) error { // locked
+	args := p.Cmd
+	if len(args) == 0 {
+		var err error
+		if args, err = profile(p.Type, p.Resume); err != nil {
+			return err
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if cols < 2 || rows < 2 || cols > 1000 || rows > 1000 {
+		cols, rows = 80, 24
+	}
+	p.Stopped, p.Exited, p.Code, p.Status, p.Since, p.Seen = false, false, 0, Status{}, time.Now().Unix(), true
+	return tmuxOpen(p.ID, p.Dir, cols, rows, append([]string{self, "run", p.ID, "--"}, args...))
+}
+
+// again starts a pane that ended, where it was: the agent continues its conversation when it said how.
+func (s *server) again(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.find(id)
+	if p == nil {
+		return errNoPane
+	}
+	if !p.gone() {
+		return errors.New("it is still running")
+	}
+	if p.Exited {
+		// The failed one's window goes; whoever looks at it connects again, to the new one.
+		for v := range s.viewers {
+			if v.pane == p.ID {
+				_ = v.c.Close()
+			}
+		}
+		tmuxClose(p.ID)
+	}
+	if err := s.launch(p, 0, 0); err != nil {
+		return err
+	}
+	s.changed()
+	go syncLock()
+	return nil
+}
+
+// move shows a pane together with those of another tab, or, with none given, in a tab of its own.
+func (s *server) move(id, tab string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.find(id)
+	if p == nil {
+		return errNoPane
+	}
+	if tab == "" {
+		tab = "t" + randomHex(4)
+	} else if !slices.ContainsFunc(s.panes, func(o *Pane) bool { return o.Tab == tab && o.Workspace == p.Workspace }) {
+		return errors.New("there is no such tab")
+	}
+	p.Tab = tab
+	s.changed()
+	return nil
+}
+
+func (s *server) workspace(id string) *Workspace { // locked
+	for _, w := range s.workspaces {
+		if w.ID == id {
+			return w
+		}
+	}
+	return nil
+}
+
+// workspaceFor is the workspace whose folder dir is in, the closest one; a new one if there is none.
+func (s *server) workspaceFor(dir string) *Workspace { // locked
+	var best *Workspace
+	for _, w := range s.workspaces {
+		// Everything is in the home folder: a project there is one of its own.
+		inside := w.Dir != os.Getenv("HOME") && strings.HasPrefix(dir, strings.TrimSuffix(w.Dir, "/")+"/")
+		if (dir == w.Dir || inside) && (best == nil || len(w.Dir) > len(best.Dir)) {
+			best = w
+		}
+	}
+	if best == nil {
+		name := filepath.Base(dir)
+		if dir == os.Getenv("HOME") {
+			name = "Home"
+		}
+		best = &Workspace{ID: "w" + randomHex(4), Name: name, Dir: dir}
+		s.workspaces = append(s.workspaces, best)
+	}
+	return best
+}
+
+// setWorkspace makes a workspace, or renames the one given.
+func (s *server) setWorkspace(q Request) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := plain(q.Name)
+	if q.Workspace != "" {
+		w := s.workspace(q.Workspace)
+		if w == nil {
+			return "", errors.New("there is no such workspace")
+		}
+		if name != "" {
+			w.Name = name
+			s.changed()
+		}
+		return w.ID, nil
+	}
+	dir, err := expand(q.Dir, os.Getenv("HOME"))
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if name == "" {
+		name = filepath.Base(dir)
+	}
+	w := &Workspace{ID: "w" + randomHex(4), Name: name, Dir: dir}
+	s.workspaces = append(s.workspaces, w)
+	s.changed()
+	return w.ID, nil
+}
+
+// closeWorkspace ends its panes and forgets it. Its folder stays.
+func (s *server) closeWorkspace(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := s.workspace(id)
+	if w == nil {
+		return errors.New("there is no such workspace")
+	}
+	for _, p := range slices.Clone(s.panes) {
+		if p.Workspace == id {
+			s.drop(p)
+		}
+	}
+	s.workspaces = slices.DeleteFunc(s.workspaces, func(o *Workspace) bool { return o == w })
+	s.changed()
+	s.lockIfIdle()
+	return nil
+}
+
+// lookup finds a pane by id, or by name: in the workspace of pane from first.
+func (s *server) lookup(name, from string) *Pane { // locked
+	if name == "" {
+		return nil
+	}
+	if p := s.find(name); p != nil {
+		return p
+	}
+	f := s.find(from)
+	var other *Pane
+	for _, p := range s.panes {
+		if strings.EqualFold(p.Name, name) {
+			if f == nil || f.Workspace == p.Workspace {
+				return p
+			}
+			other = p
+		}
+	}
+	return other
+}
+
+func (s *server) withPane(from, name string, do func(*Pane) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.lookup(name, from)
+	if p == nil {
+		return errNoPane
+	}
+	return do(p)
+}
+
+// ask delivers a message. For a question it stays on the line for the answer, q.Wait seconds long; an answer that comes
+// later is delivered as a message.
+func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
+	s.mu.Lock()
+	to, from := s.lookup(q.Pane, q.From), s.find(q.From)
+	if to == nil || q.From != "" && from == nil {
+		s.mu.Unlock()
+		s.say(c, Answer{}, errNoPane)
+		return
+	}
+	m, err := s.post(q.Op, from, to, q.Text)
+	if err != nil || q.Op == "send" || q.Wait <= 0 {
+		a := Answer{Text: "sent"}
+		if err == nil && m.State == "queued" {
+			a.Text = s.whyQueued(to)
+		}
+		s.mu.Unlock()
+		s.say(c, a, err)
+		return
+	}
+	waiter := make(chan string, 1)
+	m.waiter = waiter
+	s.mu.Unlock()
+	gone := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, r); close(gone) }()
+	select {
+	case a := <-waiter:
+		_ = send(c, Answer{Text: a})
+		return
+	case <-gone:
+	case <-time.After(time.Duration(min(q.Wait, 3600)) * time.Second):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case a := <-waiter: // just now
+		_ = send(c, Answer{Text: a})
+	default:
+		m.waiter = nil
+		text := fmt.Sprintf("%s has not answered yet. Its answer will come to you as a message: go on, or finish your turn.", to.Name)
+		if m.State == "queued" {
+			text = s.whyQueued(to) + " Its answer will come to you as a message: go on, or finish your turn."
+		} else if to.State == "blocked" {
+			text = fmt.Sprintf("%s is waiting for the user (%s). Its answer will come to you as a message: go on, or finish your turn.", to.Name, to.Kind)
+		}
+		_ = send(c, Answer{Text: text})
+	}
+}
+
+func (s *server) whyQueued(to *Pane) string { // locked
+	switch {
+	case to.draft > 0:
+		return fmt.Sprintf("The user is typing to %s; your message is delivered after that.", to.Name)
+	case to.State == "blocked":
+		return fmt.Sprintf("%s is waiting for the user; your message is delivered after that.", to.Name)
+	case to.State == "working":
+		return fmt.Sprintf("%s is working; your message is delivered when it is done.", to.Name)
+	}
+	return fmt.Sprintf("%s is not ready yet; your message is delivered when it is.", to.Name)
+}
+
+// wait answers when the pane is in one of the states, or has ended.
+func (s *server) wait(c net.Conn, r *bufio.Reader, q Request) {
+	ch := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.subs[ch] = true
+	p := s.lookup(q.Pane, q.From)
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.subs, ch); s.mu.Unlock() }()
+	if p == nil {
+		s.say(c, Answer{}, errNoPane)
+		return
+	}
+	gone := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, r); close(gone) }()
+	late := time.After(time.Duration(min(max(q.Wait, 1), 3600)) * time.Second)
+	for {
+		s.mu.Lock()
+		state := p.State
+		if s.find(p.ID) == nil || p.gone() {
+			state = "ended"
+		}
+		s.mu.Unlock()
+		if state == "ended" || slices.Contains(q.Until, state) {
+			_ = send(c, Answer{Text: state})
+			return
+		}
+		select {
+		case <-ch:
+		case <-gone:
+			return
+		case <-late:
+			if state == "" {
+				state = "unknown"
+			}
+			_ = send(c, Answer{Text: "still " + state})
+			return
+		}
+	}
 }
 
 func (s *server) freeName(name, kind string) string { // locked
@@ -349,7 +761,7 @@ var errNoPane = errors.New("there is no such pane")
 func (s *server) rename(id, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.find(id)
+	p := s.lookup(id, "")
 	if p == nil {
 		return errNoPane
 	}
@@ -363,21 +775,24 @@ func (s *server) rename(id, name string) error {
 	return nil
 }
 
-func (s *server) close(id string) error {
+// close ends a pane. An agent may only end what it started.
+func (s *server) close(q Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.find(id)
+	p := s.lookup(q.Pane, q.From)
 	if p == nil {
 		return errNoPane
 	}
+	if from := s.find(q.From); from != nil && from.agent() && p.Parent != q.From {
+		return fmt.Errorf("you didn't start %s, so only the user can close it", p.Name)
+	}
 	s.drop(p)
 	s.changed()
-	if len(s.panes) == 0 {
-		go syncLock()
-	}
+	s.lockIfIdle()
 	return nil
 }
 
+// stop ends every pane. The workspaces stay in the list.
 func (s *server) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -421,12 +836,19 @@ func (s *server) report(r *bufio.Reader, q Request) {
 		if q.Status != nil {
 			s.mu.Lock()
 			// A dead pane says nothing: this can only be a late word from before.
-			if p := s.find(q.Pane); p != nil && !p.Exited && p.Status != *q.Status {
-				if p.State != q.Status.State {
-					p.Since, p.Seen = time.Now().Unix(), s.watched(p.ID)
+			if p := s.find(q.Pane); p != nil && !p.gone() {
+				if len(q.Resume) > 0 && !slices.Equal(p.Resume, q.Resume) {
+					p.Resume = q.Resume
+					s.changed()
 				}
-				p.Status = *q.Status
-				s.tell()
+				if before := p.State; p.Status != *q.Status {
+					p.Status = *q.Status
+					if p.State != before {
+						p.Since, p.Seen = time.Now().Unix(), s.watched(p.ID)
+						s.turned(p, before)
+					}
+					s.tell()
+				}
 			}
 			s.mu.Unlock()
 		}
@@ -438,7 +860,7 @@ func (s *server) report(r *bufio.Reader, q Request) {
 		if json.Unmarshal(line, &next) != nil {
 			break
 		}
-		q.Status = next.Status
+		q.Status, q.Resume = next.Status, next.Resume
 	}
 	// It ended. tmux tells it too (the hook in tmuxOpen), unless the window was killed from outside.
 	select {
@@ -473,7 +895,7 @@ func (s *server) attach(c net.Conn, r *bufio.Reader, q Request) {
 	v := &viewer{pane: q.Pane, c: c}
 	s.mu.Lock()
 	p := s.find(q.Pane)
-	if p == nil {
+	if p == nil || p.Stopped {
 		s.mu.Unlock()
 		_ = send(c, Answer{Error: errNoPane.Error()})
 		return
@@ -523,6 +945,7 @@ func (s *server) attach(c net.Conn, r *bufio.Reader, q Request) {
 		switch {
 		case kind == frameData:
 			_, _ = f.Write(d) // if tmux is gone, the loop above closes c
+			s.typed(q.Pane, d)
 		case kind == frameResize && len(d) == 4:
 			cols, rows := binary.BigEndian.Uint16(d), binary.BigEndian.Uint16(d[2:])
 			if cols > 1 && rows > 1 && cols <= 1000 && rows <= 1000 {

@@ -17,6 +17,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.lanqi.weiassist.workspace.Pane
+import com.lanqi.weiassist.workspace.PaneNews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,11 +54,15 @@ class AgentService : Service() {
         // The shell helper (for virtual displays): start it if it was set up and isn't running (e.g. after a reboot).
         com.lanqi.weiassist.shell.ShellBackend.get(this).autoStart()
         scope.launch {
-            kotlinx.coroutines.flow.combine(controller.state, controller.sessions.summaries, controller.gateway.state, controller.backgroundJobs.jobs, ::work)
+            kotlinx.coroutines.flow.combine(controller.state, controller.sessions.summaries, controller.gateway.state, controller.backgroundJobs.jobs, controller.workspaces.state, ::work)
                 .distinctUntilChanged()
                 .collect(::onWork)
         }
         scope.launch { controller.sessions.asked.collect(::onAsked) }
+        scope.launch {
+            val news = PaneNews()
+            controller.workspaces.state.collect { if (it is Workspaces.State.On) news.next(it.now.panes).forEach(::onPane) }
+        }
         scope.launch {
             controller.sessions.finished.collect { f ->
                 launch {
@@ -96,19 +102,53 @@ class AgentService : Service() {
         if (allowed && nm.areNotificationsEnabled()) nm.notify(a.id, NOTIFICATION_ASK, n)
     }
 
-    private fun work(s: AgentState, list: List<SessionSummary>, g: Gateway.State, jobs: List<BackgroundJob>): Work {
+    /** An agent in a workspace needs the user, or has finished while they were elsewhere. */
+    private fun onPane(item: PaneNews.Item) {
+        val nm = androidx.core.app.NotificationManagerCompat.from(this)
+        val tag = "pane-${item.id}"
+        val p = (item as? PaneNews.Item.Told)?.pane
+        // One id for both kinds, so the later replaces the earlier.
+        if (p == null) { nm.cancel(tag, NOTIFICATION_PANE); return }
+        val asks = p.need == Pane.Need.You
+        if (appVisible() && clients > 0 && (!asks || controller.workspaces.viewing == p.id)) return
+        val open = PendingIntent.getActivity(
+            this, tag.hashCode(), openApp().putExtra(EXTRA_PANE, p.id).setAction(tag), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val title = when {
+            asks -> R.string.notif_ask_title
+            p.need == Pane.Need.Done -> R.string.notif_done_title
+            else -> R.string.notif_error_title
+        }
+        val text = p.msg.ifBlank { getString(if (asks) R.string.notif_pane_waits else R.string.notif_pane_ended) }
+        val n = NotificationCompat.Builder(this, if (asks) CHANNEL_ASK else CHANNEL_DONE)
+            .setSmallIcon(if (asks) android.R.drawable.ic_menu_help else android.R.drawable.ic_menu_info_details)
+            .setContentTitle(getString(title, p.name))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        val allowed = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (allowed && nm.areNotificationsEnabled()) nm.notify(tag, NOTIFICATION_PANE, n)
+    }
+
+    private fun work(s: AgentState, list: List<SessionSummary>, g: Gateway.State, jobs: List<BackgroundJob>, w: Workspaces.State): Work {
         val active = list.filter { it.status.active }
         // A session whose command goes on in the background is work too: the command's result must find the app alive.
         val waiting = jobs.map { it.session }.distinct().count { id -> active.none { it.id == id } }
-        return Work(active.size + waiting, s.signingInWithBrowser, active.singleOrNull()?.title, g.bot.takeIf { g.listening })
+        return Work(active.size + waiting, s.signingInWithBrowser, active.singleOrNull()?.title, g.bot.takeIf { g.listening },
+            // One that asks counts too: its answer is what sets it going again.
+            (w as? Workspaces.State.On)?.now?.panes.orEmpty().count { it.need == Pane.Need.Working || it.need == Pane.Need.You })
     }
 
     /**
      * [running] = sessions with work (running, queued or paused); [task] names it when there is one.
+     * [panes]: agents at work in the workspaces, which don't end with this app; it stays to say when one needs the user.
      * [listening]: the Telegram bot (its @username) that messages may come to at any time.
      */
-    private data class Work(val running: Int, val signingIn: Boolean, val task: String?, val listening: String? = null) {
-        val active get() = running > 0 || signingIn || listening != null
+    private data class Work(val running: Int, val signingIn: Boolean, val task: String?, val listening: String? = null, val panes: Int = 0) {
+        val active get() = running > 0 || signingIn || listening != null || panes > 0
     }
 
     private fun onWork(w: Work) {
@@ -134,7 +174,7 @@ class AgentService : Service() {
         when (intent?.action) {
             ACTION_STOP -> controller.stopAll()
             else -> {
-                val w = work(controller.state.value, controller.sessions.summaries.value, controller.gateway.state.value, controller.backgroundJobs.jobs.value)
+                val w = work(controller.state.value, controller.sessions.summaries.value, controller.gateway.state.value, controller.backgroundJobs.jobs.value, controller.workspaces.state.value)
                 // startForegroundService() promises startForeground(); keep it even if the work just ended.
                 goForeground(w)
                 if (!w.active) onWork(w)
@@ -193,6 +233,8 @@ class AgentService : Service() {
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(if (w.running == 1) R.string.notif_stop else R.string.notif_stop_all), stop)
         } else if (w.signingIn) {
             b.setContentText(getString(R.string.notif_signin))
+        } else if (w.panes > 0) {
+            b.setContentText(resources.getQuantityString(R.plurals.notif_panes, w.panes, w.panes))
         } else {
             b.setContentText(getString(R.string.notif_listening, w.listening.orEmpty()))
         }
@@ -257,6 +299,7 @@ class AgentService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL_DONE = "agent-results"
         private const val NOTIFICATION_DONE = 2
+        private const val NOTIFICATION_PANE = 7
         private const val CHANNEL_ASK = "agent-questions"
         private const val NOTIFICATION_ASK = 3
         private const val ACTION_STOP = "com.lanqi.weiassist.STOP"
@@ -264,6 +307,7 @@ class AgentService : Service() {
         private const val RETURN_CHECK_MS = 1500L
         /** Intent extra: the session to open (from a result notification). */
         const val EXTRA_SESSION = "com.lanqi.weiassist.SESSION"
+        const val EXTRA_PANE = "com.lanqi.weiassist.PANE"
 
         /** Bind to the agent; [onController] gets it once connected (and null if the service dies). */
         fun bind(context: Context, onController: (AgentController?) -> Unit): ServiceConnection {

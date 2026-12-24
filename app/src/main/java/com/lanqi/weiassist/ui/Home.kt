@@ -55,6 +55,8 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
     openPane?.takeIf { workspacesOn }?.let { PaneScreen(vm, it); return }
     BackHandler(enabled = tab != Tab.Sessions) { onTab(Tab.Sessions) }
     val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val workspaces by vm.workspaceState.collectAsStateWithLifecycle()
+    val waiting = (workspaces as? com.lanqi.weiassist.agent.Workspaces.State.On)?.now?.panes.orEmpty().count { it.need == com.lanqi.weiassist.workspace.Pane.Need.You }
     val running = sessions.count { it.status.active && !it.supervisor }
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -65,7 +67,10 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
                         selected = tab == t, onClick = { onTab(t) },
                         label = { Text(stringResource(t.label)) },
                         icon = {
-                            BadgedBox(badge = { if (t == Tab.Sessions && running > 0) Badge { Text("$running") } }) {
+                            BadgedBox(badge = { 
+                                if (t == Tab.Sessions && running > 0) Badge { Text("$running") }
+                                if (t == Tab.Workspaces && waiting > 0) Badge { Text("$waiting") }
+                             }) {
                                 AppIcon(t.icon, null)
                             }
                         },

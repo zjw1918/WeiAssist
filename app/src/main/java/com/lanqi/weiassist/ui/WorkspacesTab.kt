@@ -1,9 +1,13 @@
 package com.lanqi.weiassist.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,19 +20,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,35 +62,49 @@ import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.Workspaces
 import com.lanqi.weiassist.workspace.Pane
 import com.lanqi.weiassist.workspace.PaneState
+import com.lanqi.weiassist.workspace.Snapshot
+import com.lanqi.weiassist.workspace.Workspace
 import kotlinx.coroutines.launch
 
-/** The agents that run side by side in terminals, by what they need from the user (docs/AGENT_OS.md). */
+/** The agents that run side by side in terminals: first what needs the user, then every workspace (docs/AGENT_OS.md). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspacesTab(vm: AppViewModel) {
     val state by vm.workspaceState.collectAsStateWithLifecycle()
     // Looking at it is what starts wei, and again after Termux was set up or came back.
     LifecycleResumeEffect(Unit) { vm.workspaces?.wake(); onPauseOrDispose { } }
-    var adding by rememberSaveable { mutableStateOf(false) }
+    /** The workspace to add to; empty: any. */
+    var adding by rememberSaveable { mutableStateOf<String?>(null) }
     var stopping by rememberSaveable { mutableStateOf(false) }
     var setup by rememberSaveable { mutableStateOf(false) }
+    var messages by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var closing by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val termux = vm.termux
     if (setup && termux != null) {
         TermuxSetupScreen(termux) { setup = false; vm.workspaces?.wake() }
         return
     }
-    val panes = (state as? Workspaces.State.On)?.panes
+    val now = (state as? Workspaces.State.On)?.now
+    if (messages && now != null) {
+        MessagesScreen(now, null, onOpen = { vm.openPane.value = it }) { messages = false }
+        return
+    }
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.tab_workspaces)) },
-                actions = { if (!panes.isNullOrEmpty()) TextButton(onClick = { stopping = true }) { Text(stringResource(R.string.stop_all)) } },
+                actions = {
+                    if (!now?.panes.isNullOrEmpty()) TextButton(onClick = { stopping = true }) { Text(stringResource(R.string.stop_all)) }
+                    if (!now?.messages.isNullOrEmpty()) IconButton(onClick = { messages = true }) { AppIcon(R.drawable.ic_forum, stringResource(R.string.ws_messages)) }
+                },
             )
         },
         floatingActionButton = {
-            if (panes != null) ExtendedFloatingActionButton(
-                onClick = { adding = true }, icon = { AppIcon(R.drawable.ic_add, stringResource(R.string.ws_new)) }, text = { Text(stringResource(R.string.ws_new)) },
+            if (now != null) ExtendedFloatingActionButton(
+                onClick = { adding = "" }, icon = { AppIcon(R.drawable.ic_add, stringResource(R.string.ws_new)) }, text = { Text(stringResource(R.string.ws_new)) },
             )
         },
     ) { inner ->
@@ -94,32 +115,89 @@ fun WorkspacesTab(vm: AppViewModel) {
                     Text(stringResource(if (s.needsSetup) R.string.ws_setup_termux else R.string.ws_retry))
                 }
             }
-            is Workspaces.State.On -> if (s.panes.isEmpty()) Note(stringResource(R.string.ws_empty), stringResource(R.string.ws_empty_hint), Modifier.padding(inner))
+            is Workspaces.State.On -> if (s.now.workspaces.isEmpty()) Note(stringResource(R.string.ws_empty), stringResource(R.string.ws_empty_hint), Modifier.padding(inner))
             else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp)) {
-                Pane.Need.entries.forEach { need ->
-                    val group = s.panes.filter { it.need == need }
-                    if (group.isEmpty()) return@forEach
-                    item(key = need, contentType = "header") { SectionHeader(stringResource(needLabel(need))) }
-                    items(group, key = { it.id }, contentType = { "pane" }) { PaneRow(it, Modifier.animateItem().padding(bottom = 8.dp)) { vm.openPane.value = it.id } }
+                val news = s.now.panes.filter { it.need == Pane.Need.You || it.need == Pane.Need.Failed || it.need == Pane.Need.Done }.sortedBy { it.need }
+                if (news.isNotEmpty()) {
+                    item(key = "news", contentType = "header") { SectionHeader(stringResource(R.string.ws_for_you)) }
+                    items(news, key = { "news-" + it.id }, contentType = { "news" }) { p ->
+                        Group(Modifier.animateItem().padding(bottom = 8.dp)) { PaneRow(p, s.now, s.now.workspaces.firstOrNull { it.id == p.workspace }?.name) { vm.openPane.value = p.id } }
+                    }
+                }
+                items(s.now.workspaces, key = { it.id }, contentType = { "workspace" }) { w ->
+                    Column(Modifier.animateItem()) {
+                        SectionHeader(w.name) { WorkspaceActions(w, onAdd = { adding = w.id }, onRename = { renaming = w.id }, onClose = { closing = w.id }) }
+                        Group {
+                            val tabs = s.now.tabs(w.id)
+                            if (tabs.isEmpty()) GroupRow(w.dir.short(), description = stringResource(R.string.ws_none_here), onClick = { adding = w.id })
+                            tabs.flatten().forEachIndexed { i, p ->
+                                if (i > 0) GroupDivider()
+                                PaneRow(p, s.now, null) { vm.openPane.value = p.id }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    if (adding) NewPaneSheet(vm) { adding = false }
-    if (stopping) AlertDialog(
-        onDismissRequest = { stopping = false },
-        title = { Text(stringResource(R.string.ws_stop_title)) }, text = { Text(stringResource(R.string.ws_stop_text)) },
-        confirmButton = { TextButton(onClick = { stopping = false; vm.stopWorkspaces() }) { Text(stringResource(R.string.stop_all), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { stopping = false }) { Text(stringResource(R.string.cancel)) } },
+    adding?.let { NewPaneSheet(vm, now ?: Snapshot(), it, null) { adding = null } }
+    if (stopping) ConfirmDialog(stringResource(R.string.ws_stop_title), stringResource(R.string.ws_stop_text), stringResource(R.string.stop_all), { stopping = false }) { vm.stopWorkspaces() }
+    now?.workspaces?.firstOrNull { it.id == renaming }?.let { w ->
+        NameDialog(w.name, { renaming = null }) { scope.launch { vm.workspaces?.renameWorkspace(w.id, it) } }
+    }
+    now?.workspaces?.firstOrNull { it.id == closing }?.let { w ->
+        ConfirmDialog(stringResource(R.string.ws_close_title, w.name), stringResource(R.string.ws_close_text), stringResource(R.string.ws_close), { closing = null }) {
+            scope.launch { vm.workspaces?.closeWorkspace(w.id) }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceActions(w: Workspace, onAdd: () -> Unit, onRename: () -> Unit, onClose: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    IconButton(onClick = onAdd) { AppIcon(R.drawable.ic_add, stringResource(R.string.ws_new_in, w.name)) }
+    Box {
+        IconButton(onClick = { menu = true }) { AppIcon(R.drawable.ic_more_vert, stringResource(R.string.more)) }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { AppIcon(R.drawable.ic_edit, null) }, onClick = { menu = false; onRename() })
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.ws_close), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { AppIcon(R.drawable.ic_stop, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onClose() },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ConfirmDialog(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(text) },
+    confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+)
+
+@Composable
+internal fun NameDialog(old: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(old) }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(stringResource(R.string.rename)) },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onDismiss(); onSave(name.trim()) }) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
-private fun needLabel(n: Pane.Need) = when (n) {
-    Pane.Need.You -> R.string.ws_needs_you
-    Pane.Need.Failed -> R.string.ws_failed
-    Pane.Need.Done -> R.string.ws_done
-    Pane.Need.Working -> R.string.ws_working
-    Pane.Need.Nothing -> R.string.ws_open
+internal fun String.short() = replace(TERMUX_HOME, "~")
+
+/** What a kind of pane is called: the agents by their own names. */
+@Composable
+internal fun kindName(type: String): String = when (type) {
+    "claude" -> "Claude Code"
+    "codex" -> "Codex"
+    "pi" -> "Pi"
+    "agy" -> stringResource(R.string.agy_title)
+    "ubuntu" -> stringResource(R.string.ws_ubuntu)
+    "shell" -> stringResource(R.string.ws_shell)
+    else -> type
 }
 
 @Composable
@@ -135,14 +213,29 @@ private fun Note(title: String, text: String, modifier: Modifier, action: (@Comp
     }
 }
 
+/** [workspace]: its name, where the row stands apart from the others there. */
 @Composable
-private fun PaneRow(p: Pane, modifier: Modifier, onOpen: () -> Unit) {
-    Group(modifier) {
-        GroupRow(
-            title = p.name, icon = if (p.type == "shell") R.drawable.ic_terminal else R.drawable.ic_sparkle, onClick = onOpen,
-            description = listOfNotNull(p.msg.takeIf { it.isNotEmpty() }, p.dir.replace(TERMUX_HOME, "~")).joinToString("\n"),
-            trailing = { PaneBadge(p) },
-        )
+private fun PaneRow(p: Pane, now: Snapshot, workspace: String?, onOpen: () -> Unit) {
+    val last = if (p.isAgent) now.lastMessage(p.id)?.takeIf { it.from.isNotEmpty() } else null
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(if (p.isAgent) R.drawable.ic_sparkle else R.drawable.ic_terminal, null, Modifier.size(22.dp), tint = c.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PaneBadge(p, Modifier.padding(start = 12.dp))
+            }
+            Text(
+                listOfNotNull(workspace, kindName(p.type), now.pane(p.parent)?.let { stringResource(R.string.ws_started_by, it.name) }).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (p.msg.isNotEmpty()) Text(p.msg, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (last != null) Text(
+                "${last.fromName} → ${last.toName}: ${last.text.lineSequence().first()}",
+                style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -151,6 +244,7 @@ private fun PaneRow(p: Pane, modifier: Modifier, onOpen: () -> Unit) {
 fun PaneBadge(p: Pane, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val (label, color) = when {
+        p.stopped -> stringResource(R.string.ws_stopped) to c.onSurfaceVariant
         p.exited -> stringResource(R.string.ws_exited, p.code) to c.error
         p.state == PaneState.Error -> stringResource(R.string.ws_failed) to c.error
         p.state == PaneState.Blocked -> stringResource(
@@ -173,40 +267,60 @@ fun PaneBadge(p: Pane, modifier: Modifier = Modifier) {
 
 internal const val TERMUX_HOME = "/data/data/com.termux/files/home"
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val KINDS = listOf("claude", "codex", "pi", "agy", "shell", "ubuntu")
+
+/** Start an agent or a shell: in [workspace], or in a folder of the user's choice (empty); beside the panes of [tab] if they want. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun NewPaneSheet(vm: AppViewModel, onClose: () -> Unit) {
+internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, tab: String?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var type by rememberSaveable { mutableStateOf("shell") }
+    var type by rememberSaveable { mutableStateOf("claude") }
     var name by rememberSaveable { mutableStateOf("") }
-    var dir by rememberSaveable { mutableStateOf("~") }
+    var where by rememberSaveable { mutableStateOf(workspace.ifEmpty { now.workspaces.lastOrNull()?.id.orEmpty() }) }
+    var dir by rememberSaveable { mutableStateOf("~/") }
+    var beside by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(stringResource(R.string.ws_new), style = MaterialTheme.typography.titleLarge)
-            val types = listOf("shell" to stringResource(R.string.ws_shell), "agy" to stringResource(R.string.agy_title))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                types.forEachIndexed { i, (id, label) ->
-                    SegmentedButton(selected = type == id, onClick = { type = id }, shape = SegmentedButtonDefaults.itemShape(i, types.size)) { Text(label) }
-                }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KINDS.forEach { k -> FilterChip(selected = type == k, onClick = { type = k }, label = { Text(kindName(k)) }) }
             }
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_name)) }, singleLine = true)
-            OutlinedTextField(
+            // An agent that isn't there yet installs itself in its terminal, where the user sees it.
+            if (now.agents[type] == false) Text(
+                stringResource(when (type) { "claude" -> R.string.ws_installs_ubuntu; "agy" -> R.string.ws_agy_missing; else -> R.string.ws_installs }, kindName(type)),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(stringResource(R.string.ws_where), style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                now.workspaces.forEach { w -> FilterChip(selected = where == w.id, onClick = { where = w.id }, label = { Text(w.name) }) }
+                FilterChip(selected = where.isEmpty(), onClick = { where = "" }, label = { Text(stringResource(R.string.ws_other_folder)) })
+            }
+            if (where.isEmpty()) OutlinedTextField(
                 dir, { dir = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_folder)) }, singleLine = true,
                 supportingText = { Text(stringResource(R.string.ws_folder_hint)) },
             )
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_name)) }, singleLine = true)
+            if (tab != null && where == workspace) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.ws_beside), Modifier.weight(1f))
+                Switch(beside, { beside = it })
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Button(
-                enabled = !busy, modifier = Modifier.align(Alignment.End),
+                enabled = !busy && !(type == "agy" && now.agents[type] == false), modifier = Modifier.align(Alignment.End),
                 onClick = {
                     busy = true; error = null
                     scope.launch {
-                        vm.workspaces?.open(type, name, dir)?.fold({ onClose(); vm.openPane.value = it }, { error = it.message ?: it.toString() })
+                        val besideTab = tab.takeIf { beside && where == workspace }.orEmpty()
+                        vm.workspaces?.open(type, name, if (where.isEmpty()) dir else "", where, besideTab)?.fold({ onClose(); vm.openPane.value = it }, { error = it.message ?: it.toString() })
                         busy = false
                     }
                 },
-            ) { Text(stringResource(R.string.ws_start)) }
+            ) { Text(stringResource(if (now.agents[type] == false) R.string.ws_install_start else R.string.ws_start)) }
         }
     }
 }
@@ -219,7 +333,7 @@ fun WorkspacesSection(vm: AppViewModel) {
     val end by w.endWithApp.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var turnOff by rememberSaveable { mutableStateOf(false) }
-    val panes = (vm.workspaceState.collectAsStateWithLifecycle().value as? Workspaces.State.On)?.panes.orEmpty()
+    val panes = (vm.workspaceState.collectAsStateWithLifecycle().value as? Workspaces.State.On)?.now?.panes.orEmpty()
     val set = { v: Boolean -> if (!v && panes.isNotEmpty()) turnOff = true else w.setEnabled(v) }
     Group {
         GroupRow(

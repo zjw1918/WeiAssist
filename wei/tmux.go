@@ -105,6 +105,35 @@ func tmuxWindows() (m map[string]window, ok bool) {
 	return m, true
 }
 
+// tmuxPaste types text in one go. -p: marked as a paste for a program that knows the difference, so its line breaks
+// don't send it early.
+func tmuxPaste(id, text string) error {
+	buf := "wei-" + id
+	c := tmuxCmd("load-buffer", "-b", buf, "-")
+	c.Stdin = strings.NewReader(text)
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("load-buffer: %s", out)
+	}
+	_, _ = tmux("send-keys", "-t", "=wei:="+id, "-X", "cancel") // the user may have scrolled back
+	_, err := tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", "=wei:="+id)
+	return err
+}
+
+// tmuxRead is the end of what a pane shows, without the empty lines.
+func tmuxRead(id string, lines int) (string, error) {
+	out, err := tmux("capture-pane", "-p", "-J", "-S", strconv.Itoa(-max(lines, 0)), "-t", "=wei:="+id)
+	if err != nil {
+		return "", err
+	}
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimRight(l, " "); l != "" {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep[max(0, len(keep)-lines):], "\n"), nil
+}
+
 func tmuxClose(id string) { _, _ = tmux("kill-window", "-t", "=wei:="+id) }
 
 // tmuxView is a client that shows one pane: a session of its own that shares wei's windows, so that viewers don't change

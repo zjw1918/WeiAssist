@@ -12,6 +12,11 @@ data class Pane(
     /** `shell`, `agy`, … (wei's profiles). */
     val type: String,
     val dir: String,
+    val workspace: String = "",
+    /** Panes with the same tab are shown together. */
+    val tab: String = id,
+    /** The pane whose agent started this one, or empty. */
+    val parent: String = "",
     val state: PaneState = PaneState.Unknown,
     /** Why it is [PaneState.Blocked]: `permission`, `question`, `auth`, or empty. */
     val kind: String = "",
@@ -24,11 +29,20 @@ data class Pane(
     /** Its program ended with [code]; the terminal still shows what it printed. */
     val exited: Boolean = false,
     val code: Int = 0,
+    /** Android or Termux ended it, not the user: it can be started again where it was. */
+    val stopped: Boolean = false,
+    /** Messages that wait for it, and whether that is [typing]: because the user typed something there and didn't send it. */
+    val queued: Int = 0,
+    val typing: Boolean = false,
 ) {
+    val isAgent get() = type != "shell" && type != "ubuntu" && type != "command"
+
+
     enum class Need { You, Failed, Done, Working, Nothing }
 
     /** What the list groups by. A failed or finished pane the user has looked at needs nothing more. */
     val need: Need get() = when {
+        stopped -> Need.Nothing
         exited || state == PaneState.Error -> if (seen && !exited) Need.Nothing else Need.Failed
         state == PaneState.Blocked -> Need.You
         state == PaneState.Done && !seen -> Need.Done
@@ -39,6 +53,7 @@ data class Pane(
     companion object {
         fun parse(o: JSONObject) = Pane(
             id = o.getString("id"), name = o.optString("name"), type = o.optString("type"), dir = o.optString("dir"),
+            workspace = o.optString("workspace"), tab = o.optString("tab", o.getString("id")), parent = o.optString("parent"),
             state = when (o.optString("state")) {
                 "idle" -> PaneState.Idle
                 "working" -> PaneState.Working
@@ -49,6 +64,7 @@ data class Pane(
             },
             kind = o.optString("kind"), msg = o.optString("msg"), since = o.optLong("since"),
             seen = o.optBoolean("seen", true), exited = o.optBoolean("exited"), code = o.optInt("code"),
+            stopped = o.optBoolean("stopped"), queued = o.optInt("queued"), typing = o.optBoolean("typing"),
         )
     }
 }

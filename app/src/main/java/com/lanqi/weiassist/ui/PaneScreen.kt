@@ -12,27 +12,31 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,17 +54,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.AppViewModel
 import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.Workspaces
+import com.lanqi.weiassist.workspace.Pane
 import com.lanqi.weiassist.workspace.PaneConnection
+import com.lanqi.weiassist.workspace.PaneState
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
@@ -71,27 +85,44 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** One pane, full screen: its terminal, the keys a phone's keyboard lacks, and a box for longer messages. */
+/**
+ * A workspace's terminals, full screen: its tabs, the panes of the open one, the keys a phone's keyboard lacks and a box for
+ * longer messages. [id] is the pane that has them.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaneScreen(vm: AppViewModel, id: String) {
     val close = { vm.openPane.value = null }
-    BackHandler(onBack = close)
     val workspaces = vm.workspaces ?: return
     val state by vm.workspaceState.collectAsStateWithLifecycle()
-    val pane = (state as? Workspaces.State.On)?.panes?.firstOrNull { it.id == id }
-    val ctx = LocalContext.current
-    val terminal = remember(id) { PaneTerminal(ctx, workspaces, id) }
-    DisposableEffect(terminal) { onDispose { terminal.close() } }
-    val status by terminal.connection.status.collectAsStateWithLifecycle()
-    // Its program ended (exit, or closed elsewhere): nothing left to look at.
-    LaunchedEffect(status) { if (status == PaneConnection.Status.Gone) close() }
+    val now = (state as? Workspaces.State.On)?.now
+    val pane = now?.pane(id)
+    val tab = now?.panes.orEmpty().filter { it.tab == pane?.tab && it.workspace == pane?.workspace }
+    var messages by rememberSaveable { mutableStateOf(false) }
+    if (messages && now != null) {
+        MessagesScreen(now, id, onOpen = { messages = false; vm.openPane.value = it }) { messages = false }
+        return
+    }
+    BackHandler(onBack = close)
+    // It ended (exit, or closed elsewhere): on to its neighbour, or back to the list. One just opened isn't listed yet.
+    var beside by remember(id) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(now, id) {
+        if (pane != null) beside = tab.map { it.id }
+        else if (now != null) {
+            if (beside == null) delay(NOT_LISTED_MS)
+            vm.openPane.value = beside.orEmpty().firstOrNull { it != id && now.pane(it) != null }
+        }
+    }
+    LifecycleResumeEffect(id) { workspaces.wake(); workspaces.viewing = id; onPauseOrDispose { workspaces.viewing = null } }
+    val terminals = remember { mutableStateMapOf<String, PaneTerminal>() }
+    val terminal = terminals[id]
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var ending by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
-    var message by rememberSaveable { mutableStateOf("") }
+    val message = vm.paneInput[id].orEmpty()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -102,7 +133,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                     Column {
                         Text(pane?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (status == PaneConnection.Status.Connecting) stringResource(R.string.ws_connecting) else pane?.dir.orEmpty().replace(TERMUX_HOME, "~"),
+                            pane?.dir.orEmpty().short(),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -113,6 +144,16 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                         IconButton(onClick = { menu = true }) { AppIcon(R.drawable.ic_more_vert, stringResource(R.string.more)) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { AppIcon(R.drawable.ic_edit, null) }, onClick = { menu = false; renaming = true })
+                            if (pane?.isAgent == true) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.ws_messages)) }, leadingIcon = { AppIcon(R.drawable.ic_forum, null) }, onClick = { menu = false; messages = true },
+                            )
+                            if (tab.size > 1) DropdownMenuItem(text = { Text(stringResource(R.string.ws_own_tab)) }, onClick = { menu = false; scope.launch { workspaces.move(id, "") } })
+                            else now?.tabs(pane?.workspace.orEmpty())?.filter { t -> t.none { it.id == id } }?.forEach { t ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ws_move_beside, t.joinToString(" + ") { it.name })) },
+                                    onClick = { menu = false; scope.launch { workspaces.move(id, t.first().tab) } },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.ws_end), color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { AppIcon(R.drawable.ic_stop, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; ending = true },
@@ -124,29 +165,121 @@ fun PaneScreen(vm: AppViewModel, id: String) {
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-            AndroidView({ terminal.view }, Modifier.weight(1f).fillMaxWidth().background(Color.Black).padding(horizontal = 4.dp))
-            if (composing) Composer(
-                message, { message = it }, stringResource(R.string.ws_message),
-                onSend = { terminal.message(message); message = "" }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            if (now != null && pane != null) TabStrip(now.tabs(pane.workspace), pane, onAdd = { adding = true }) { vm.openPane.value = it.first().id }
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wide = maxWidth >= 600.dp
+                // With the keyboard up, a phone has room for one.
+                val shown = tab.filter { wide || !typing || it.id == id }
+                val one = @Composable { p: Pane, m: Modifier ->
+                    key(p.id) { PaneBox(vm, p, terminals, titled = tab.size > 1, focused = p.id == id, m) }
+                }
+                if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) { shown.forEach { one(it, Modifier.weight(1f).fillMaxHeight()) } }
+                else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) { shown.forEach { one(it, Modifier.weight(1f).fillMaxWidth()) } }
+            }
+            if (pane != null && pane.queued > 0) Text(
+                pluralStringResource(R.plurals.ws_queued, pane.queued, pane.queued) + " " + stringResource(
+                    when {
+                        pane.typing -> R.string.ws_queued_typing
+                        pane.state == PaneState.Blocked -> R.string.ws_queued_blocked
+                        else -> R.string.ws_queued_working
+                    },
+                ),
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            KeyBar(terminal, composing) { composing = !composing }
+            if (composing && terminal != null) Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                DictationBar(vm.dictation, DictationTarget.Pane)
+                Composer(
+                    message, { vm.paneInput[id] = it }, stringResource(R.string.ws_message),
+                    onSend = { terminal.message(message); vm.paneInput.remove(id) }, extra = dictationMic(vm, DictationTarget.Pane),
+                )
+            }
+            if (terminal != null) KeyBar(terminal, composing) { composing = !composing }
         }
     }
-    if (renaming) {
-        var name by rememberSaveable { mutableStateOf(pane?.name.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { renaming = false }, title = { Text(stringResource(R.string.rename)) },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
-            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { renaming = false; scope.launch { workspaces.rename(id, name) } }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = { renaming = false }) { Text(stringResource(R.string.cancel)) } },
-        )
+    if (renaming && pane != null) NameDialog(pane.name, { renaming = false }) { scope.launch { workspaces.rename(id, it) } }
+    if (ending && pane != null) ConfirmDialog(stringResource(R.string.ws_end_title, pane.name), stringResource(R.string.ws_end_text), stringResource(R.string.ws_end), { ending = false }) {
+        scope.launch { workspaces.close(id) }
     }
-    if (ending) AlertDialog(
-        onDismissRequest = { ending = false },
-        title = { Text(stringResource(R.string.ws_end_title, pane?.name.orEmpty())) }, text = { Text(stringResource(R.string.ws_end_text)) },
-        confirmButton = { TextButton(onClick = { ending = false; scope.launch { workspaces.close(id) } }) { Text(stringResource(R.string.ws_end), color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { ending = false }) { Text(stringResource(R.string.cancel)) } },
-    )
+    if (adding && now != null && pane != null) NewPaneSheet(vm, now, pane.workspace, pane.tab) { adding = false }
+}
+
+private const val NOT_LISTED_MS = 3_000L
+
+/** The workspace's tabs, each with what its panes are doing. */
+@Composable
+private fun TabStrip(tabs: List<List<Pane>>, open: Pane, onAdd: () -> Unit, onOpen: (List<Pane>) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        tabs.forEach { t ->
+            val here = t.first().tab == open.tab
+            Row(
+                Modifier.height(40.dp).clip(MaterialTheme.shapes.small).background(if (here) c.surfaceContainerHighest else Color.Transparent)
+                    .selectable(here, role = Role.Tab) { if (!here) onOpen(t) }.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                t.forEach { p ->
+                    StateDot(p)
+                    Text(p.name, style = MaterialTheme.typography.labelLarge, color = if (here) c.onSurface else c.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        }
+        IconButton(onClick = onAdd) { AppIcon(R.drawable.ic_add, stringResource(R.string.ws_new)) }
+    }
+}
+
+@Composable
+private fun StateDot(p: Pane) {
+    val c = MaterialTheme.colorScheme
+    val color = when (p.need) {
+        Pane.Need.You -> c.tertiary
+        Pane.Need.Failed -> c.error
+        Pane.Need.Working -> c.primary
+        Pane.Need.Done -> c.onSurfaceVariant
+        Pane.Need.Nothing -> return
+    }
+    Box(Modifier.size(7.dp).background(color, CircleShape))
+}
+
+/** One pane's terminal, or how to start it again when it has ended. */
+@Composable
+private fun PaneBox(vm: AppViewModel, p: Pane, terminals: MutableMap<String, PaneTerminal>, titled: Boolean, focused: Boolean, modifier: Modifier) {
+    val workspaces = vm.workspaces ?: return
+    val c = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    Column(modifier) {
+        if (titled) Row(
+            Modifier.fillMaxWidth().background(if (focused) c.primaryContainer else c.surfaceContainer).clickable { vm.openPane.value = p.id }.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, color = if (focused) c.onPrimaryContainer else c.onSurfaceVariant)
+            PaneBadge(p)
+        }
+        if (p.stopped) Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.ws_stopped_text), color = c.onSurfaceVariant, textAlign = TextAlign.Center)
+        } else {
+            val ctx = LocalContext.current
+            val terminal = remember(p.id) { PaneTerminal(ctx, workspaces, p.id) { vm.openPane.value = p.id } }
+            DisposableEffect(terminal) {
+                terminals[p.id] = terminal
+                onDispose { if (terminals[p.id] === terminal) terminals.remove(p.id); terminal.close() }
+            }
+            LaunchedEffect(focused) { if (focused) terminal.view.requestFocus() }
+            val status by terminal.connection.status.collectAsStateWithLifecycle()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView({ terminal.view }, Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 4.dp))
+                if (status == PaneConnection.Status.Connecting) Text(
+                    stringResource(R.string.ws_connecting), Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelMedium, color = Color.LightGray,
+                )
+            }
+        }
+        if (p.stopped || p.exited) Row(Modifier.fillMaxWidth().background(c.surfaceContainer).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            PaneBadge(p, Modifier.weight(1f))
+            TextButton(onClick = { scope.launch { workspaces.close(p.id) } }) { Text(stringResource(R.string.ws_remove)) }
+            TextButton(onClick = { scope.launch { workspaces.again(p.id) } }) { Text(stringResource(R.string.ws_again)) }
+        }
+    }
 }
 
 /** The keys agents need and a phone's keyboard lacks. Ctrl holds for the next key. */
@@ -157,15 +290,16 @@ private fun KeyBar(t: PaneTerminal, composing: Boolean, onCompose: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Key(stringResource(R.string.ws_key_message), on = composing, onTap = onCompose)
-        Key("Esc") { t.type("\u001b") }
-        Key("Tab") { t.type("\t") }
-        Key("⇧Tab") { t.type("\u001b[Z") }
-        Key("Ctrl", on = t.ctrl) { t.ctrl = !t.ctrl }
+        // First what answers an agent's question.
         Key("↑") { t.key(KeyEvent.KEYCODE_DPAD_UP) }
         Key("↓") { t.key(KeyEvent.KEYCODE_DPAD_DOWN) }
+        Key("Enter") { t.type("\r") }
+        Key("Esc") { t.type("\u001b") }
+        Key("Ctrl", on = t.ctrl) { t.ctrl = !t.ctrl }
+        Key("Tab") { t.type("\t") }
+        Key("⇧Tab") { t.type("\u001b[Z") }
         Key("←") { t.key(KeyEvent.KEYCODE_DPAD_LEFT) }
         Key("→") { t.key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        Key("Enter") { t.type("\r") }
         Key("^C") { t.type("\u0003") }
         Key(stringResource(R.string.ws_key_paste)) { t.paste() }
     }
@@ -175,7 +309,7 @@ private fun KeyBar(t: PaneTerminal, composing: Boolean, onCompose: () -> Unit) {
 private fun Key(label: String, on: Boolean = false, onTap: () -> Unit) {
     Box(
         Modifier.height(44.dp).widthIn(min = 44.dp).background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onTap).padding(horizontal = 12.dp),
+            .clickable(onClick = onTap).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface, maxLines = 1)
@@ -183,7 +317,7 @@ private fun Key(label: String, on: Boolean = false, onTap: () -> Unit) {
 }
 
 /** Termux's terminal view, showing one pane over a [PaneConnection]. Lives as long as its screen. */
-class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: String) : TerminalSession.Remote, TerminalSessionClient, TerminalViewClient {
+class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: String, private val onTap: () -> Unit) : TerminalSession.Remote, TerminalSessionClient, TerminalViewClient {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs = ctx.getSharedPreferences("workspaces", Context.MODE_PRIVATE)
     private val session = TerminalSession(this, 200, this) // tmux keeps the history
@@ -199,13 +333,13 @@ class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: Strin
         isFocusable = true
         isFocusableInTouchMode = true
         attachSession(session)
-        requestFocus()
     }
 
     fun close() {
         scope.cancel()
+        // The keyboard stays for the pane that took over, if one did.
+        if (view.hasFocus()) keyboard(false)
         session.close()
-        keyboard(false)
     }
 
     fun type(s: String) { ctrl = false; session.write(s) }
@@ -253,7 +387,7 @@ class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: Strin
         prefs.edit().putInt(KEY_TEXT_SIZE, textSize).apply()
         return 1f
     }
-    override fun onSingleTapUp(e: MotionEvent) = keyboard(true)
+    override fun onSingleTapUp(e: MotionEvent) { onTap(); keyboard(true) }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true
     override fun shouldUseCtrlSpaceWorkaround() = false

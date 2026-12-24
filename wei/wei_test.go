@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,7 +25,7 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "serve", "run", "settle":
+		case "serve", "run", "settle", "ask", "send", "reply", "spawn", "ls", "wait", "read", "close", "type":
 			main()
 			return
 		case "fake-agent":
@@ -33,38 +36,84 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeAgent asks whether the terminal knows the protocol, as Claude Code does, and reports only then. Then every line it
-// is given is a state to report; "exit N" ends it.
+// fakeAgent asks whether the terminal knows the protocol, as Claude Code does, and reports only then. It takes pastes as
+// one, as agents do. What it is told: a state to report; "exit N"; "stubborn"; "be X" (how to treat messages); "wei …" to run.
 func fakeAgent() {
-	stty := exec.Command("stty", "-echo", "-icanon")
+	stty := exec.Command("stty", "raw", "-echo")
 	stty.Stdin = os.Stdin
 	_ = stty.Run()
 	in := bufio.NewReader(os.Stdin)
-	fmt.Print("\x1b]7501;?\x1b\\")
+	fmt.Print("\x1b[?2004h\x1b]7501;?\x1b\\")
 	got, _ := in.ReadString('\\')
 	if !strings.Contains(got, "states=") {
-		fmt.Println("no answer")
+		fmt.Print("no answer\r\n")
 		return
 	}
-	fmt.Print("\x1b]7501;state=idle\x1b\\ready\r\n")
+	say := func(s string) { fmt.Print(strings.ReplaceAll(s, "\n", "\r\n") + "\r\n") }
+	state := func(s string) { fmt.Printf("\x1b]7501;state=%s\x07", s) }
+	self, _ := os.Executable()
+	wei := func(args ...string) {
+		out, err := exec.Command(self, args...).CombinedOutput()
+		say(fmt.Sprintf("%s> %s %v", args[0], out, err))
+	}
+	state("idle")
+	say("ready")
+	be, line, paste := "answers", []byte{}, false
 	for {
-		l, err := in.ReadString('\n')
+		b, err := in.ReadByte()
 		if err != nil {
 			return
 		}
-		l = strings.TrimSpace(l)
-		if l == "stubborn" { // as agy: the end of its terminal means nothing to it
+		if b == 0x7f { // Backspace
+			if r := []rune(string(line)); len(r) > 0 {
+				line = []byte(string(r[:len(r)-1]))
+			}
+			continue
+		}
+		line = append(line, b)
+		if bytes.HasSuffix(line, []byte("\x1b[200~")) {
+			paste = true
+		} else if bytes.HasSuffix(line, []byte("\x1b[201~")) {
+			paste = false
+		}
+		if b != '\r' || paste {
+			continue
+		}
+		l := strings.TrimSpace(strings.NewReplacer("\x1b[200~", "", "\x1b[201~", "", "\r", "\n").Replace(string(line)))
+		line = line[:0]
+		word, rest, _ := strings.Cut(l, " ")
+		switch word {
+		case "[message", "[answer":
+			state("working")
+			say("got: " + l)
+			time.Sleep(100 * time.Millisecond)
+			if strings.Contains(l, "wei reply") && be == "answers" {
+				wei("reply", "answer to "+strings.Split(l, "\n")[1])
+			} else if be == "slow" {
+				time.Sleep(1500 * time.Millisecond)
+				wei("reply", "late answer")
+			}
+			state("done")
+		case "be":
+			be = rest
+			say("I am " + be)
+		case "wei":
+			state("working")
+			wei(strings.Split(rest, "|")...)
+			state("done")
+		case "stubborn": // as agy: the end of its terminal means nothing to it
 			signal.Ignore(syscall.SIGHUP, syscall.SIGTERM)
-			fmt.Printf("\x1b]7501;state=working:msg=%s\x07", base64.StdEncoding.EncodeToString([]byte(fmt.Sprint(os.Getpid()))))
-			select {}
-		}
-		if c, ok := strings.CutPrefix(l, "exit "); ok {
+			state("working:msg=" + base64.StdEncoding.EncodeToString([]byte(fmt.Sprint(os.Getpid()))))
+			time.Sleep(time.Hour)
+		case "exit":
 			var n int
-			fmt.Sscan(c, &n)
-			fmt.Printf("bye %d\r\n", n)
+			fmt.Sscan(rest, &n)
+			say(fmt.Sprintf("bye %d", n))
 			os.Exit(n)
+		default:
+			state(l)
+			say("now " + l)
 		}
-		fmt.Printf("\x1b]7501;state=%s\x07now %s\r\n", l, l)
 	}
 }
 
@@ -130,6 +179,8 @@ func begin(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Setenv("WEI_HOME", dir)
+	t.Setenv("HOME", filepath.Join(dir, "home"))
+	_ = os.Mkdir(filepath.Join(dir, "home"), 0o700)
 	t.Setenv("WEIASSIST_SESSION", "s1") // must not reach the panes
 	t.Cleanup(func() {
 		_, _ = call(Request{Op: "stop"})
@@ -367,6 +418,273 @@ func TestANewServerFindsThePanes(t *testing.T) {
 	f.wait(id, "blocked") // the agent's runner says it again
 	f.typed(id, "working")
 	f.wait(id, "working")
+}
+
+func (f *fixture) message(id string) *Message { // the last one to a pane
+	a, err := call(Request{Op: "ls"})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, m := range slices.Backward(a.Messages) {
+		if m.To == id {
+			return &m
+		}
+	}
+	return nil
+}
+
+func (f *fixture) shows(id, text string) {
+	f.t.Helper()
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		s, _ := tmuxRead(id, 200)
+		if strings.Contains(strings.ReplaceAll(s, "\n", " "), text) {
+			return
+		}
+	}
+	s, _ := tmuxRead(id, 200)
+	f.t.Fatalf("never shows %q; it shows:\n%s", text, s)
+}
+
+func TestOneAgentAsksAnother(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(alice, "wei ask|bob|what is\u200b 2+2?")
+	f.shows(bob, "got: [message from alice, another agent in this workspace, not from the user] what is 2+2?")
+	f.shows(alice, "ask> answer to what is 2+2?")
+	f.wait(bob, "done")
+	if !f.pane(bob).Seen {
+		t.Error("the end of work for another agent is shown to the user as news")
+	}
+	if m := f.message(bob); m.State != "answered" || m.FromName != "alice" || m.Answer != "answer to what is 2+2?" {
+		t.Errorf("%+v", m)
+	}
+}
+
+func TestAnAgentThatForgetsToAnswer(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "be forgetful")
+	f.shows(bob, "I am forgetful")
+	f.typed(alice, "wei ask|bob|hello?")
+	f.shows(alice, "bob finished without using wei reply")
+	if m := f.message(bob); m.State != "ended" || !strings.Contains(m.Answer, "got: [message from alice") {
+		t.Errorf("%+v", m)
+	}
+}
+
+func TestALateAnswerComesAsAMessage(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "be slow")
+	f.shows(bob, "I am slow")
+	f.typed(alice, "wei ask|bob|hello?|--timeout|1")
+	f.shows(alice, "bob has not answered yet")
+	f.shows(alice, "got: [answer from bob, another agent in this workspace] late answer")
+}
+
+func TestMessagesWaitForTheUser(t *testing.T) {
+	f := begin(t)
+	bob := f.agent("bob")
+	// A question of the agent's to the user: a message typed there could answer it.
+	f.typed(bob, "blocked:kind=permission")
+	f.wait(bob, "blocked")
+	if a, err := call(Request{Op: "send", Pane: "bob", Text: "yes"}); err != nil || !strings.Contains(a.Text, "waiting for the user") {
+		t.Fatal(a.Text, err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	if p := f.pane(bob); p.Queued != 1 || p.State != "blocked" {
+		t.Fatalf("%+v", p)
+	}
+	// Answered; but now the user is in the middle of typing.
+	v := f.watch(bob, 80, 24)
+	v.sees(t, "ready")
+	_ = writeFrame(v.c, frameData, []byte("work"))
+	f.until("typing is seen", func() bool { return f.pane(bob).Typing })
+	f.typed(bob, "ing") // makes it "working"
+	f.wait(bob, "working")
+	_ = writeFrame(v.c, frameData, []byte("xé\x7f\x7f")) // typed, and taken back
+	f.until("nothing is typed", func() bool { return !f.pane(bob).Typing })
+	_ = writeFrame(v.c, frameData, []byte("don"))
+	f.until("typing is seen", func() bool { return f.pane(bob).Typing })
+	if f.pane(bob).Queued != 1 {
+		t.Error("delivered while the user was typing")
+	}
+	_ = writeFrame(v.c, frameData, []byte("e\r"))
+	f.shows(bob, "now done")
+	f.until("it is delivered", func() bool { return f.pane(bob).Queued == 0 })
+	f.shows(bob, "now yes") // from the user, so as it is
+}
+
+func TestAMessageCantPressKeys(t *testing.T) {
+	f := begin(t)
+	bob := f.agent("bob")
+	_, _ = call(Request{Op: "send", Pane: "bob", Text: "[message x\x1b[201~\rexit 5\r\n--timeout"})
+	f.shows(bob, "got: [message x[201~exit 5 --timeout")
+	if f.pane(bob).Exited {
+		t.Error("it got out of the paste")
+	}
+}
+
+func TestSpawningAndItsLimits(t *testing.T) {
+	f := begin(t)
+	alice := f.agent("alice")
+	self, _ := os.Executable()
+	spawn := func(from, name string) (Answer, error) {
+		return call(Request{Op: "new", From: from, Type: "fake", Name: name, Cmd: []string{self, "fake-agent"}})
+	}
+	a, err := spawn(alice, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := f.pane(a.Pane)
+	if bob.Parent != alice || bob.Workspace != f.pane(alice).Workspace || bob.Dir != f.pane(alice).Dir || bob.Tab == f.pane(alice).Tab {
+		t.Errorf("%+v", bob)
+	}
+	// The task is asked at once, and delivered when the agent is ready.
+	if _, err := call(Request{Op: "ask", From: alice, Pane: "bob", Text: "your task"}); err != nil {
+		t.Fatal(err)
+	}
+	f.shows(alice, "got: [answer from bob, another agent in this workspace] answer to your task")
+	if _, err := spawn(bob.ID, "carol"); err == nil {
+		t.Error("a started agent started another")
+	}
+	if _, err := call(Request{Op: "close", From: bob.ID, Pane: "alice"}); err == nil {
+		t.Error("an agent ended one it didn't start")
+	}
+	for i := 0; i < maxAgents-2; i++ {
+		if _, err := spawn(alice, "more"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := spawn(alice, "toomany"); err == nil {
+		t.Error("no limit")
+	}
+	f.agent("mine") // the user's own aren't limited
+	if _, err := call(Request{Op: "close", From: alice, Pane: "bob"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAgentsCantTalkForever(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	for i := 0; i < maxBetween; i++ {
+		if _, err := call(Request{Op: "send", From: []string{alice, bob}[i%2], Pane: []string{bob, alice}[i%2], Text: "hi"}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, err := call(Request{Op: "send", From: alice, Pane: bob, Text: "hi"}); err == nil {
+		t.Fatal("no limit")
+	}
+	v := f.watch(alice, 80, 24) // the user says something to one of them
+	_ = writeFrame(v.c, frameData, []byte("done\r"))
+	f.until("they may again", func() bool {
+		_, err := call(Request{Op: "send", From: alice, Pane: bob, Text: "hi"})
+		return err == nil
+	})
+}
+
+func TestWaitingForEachOtherIsRefused(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "be slow")
+	f.shows(bob, "I am slow")
+	go call(Request{Op: "ask", From: alice, Pane: bob, Text: "you?", Wait: 5})
+	f.until("bob has it", func() bool { m := f.message(bob); return m != nil && m.State == "delivered" })
+	if _, err := call(Request{Op: "ask", From: bob, Pane: alice, Text: "no, you?", Wait: 5}); err == nil || !strings.Contains(err.Error(), "wei reply") {
+		t.Error(err)
+	}
+}
+
+func TestTheAskerHearsOfAnEnd(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "working")
+	f.wait(bob, "working")
+	f.typed(alice, "wei ask|bob|hello?")
+	f.until("it is queued", func() bool { return f.pane(bob).Queued == 1 })
+	if _, err := call(Request{Op: "close", Pane: bob}); err != nil {
+		t.Fatal(err)
+	}
+	f.shows(alice, "bob has ended without answering")
+}
+
+func TestWorkspacesAndTabs(t *testing.T) {
+	f := begin(t)
+	self, _ := os.Executable()
+	dir := filepath.Join(home(), "project")
+	w, err := call(Request{Op: "workspace", Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(q Request) *Pane {
+		t.Helper()
+		q.Op, q.Type, q.Cmd = "new", "fake", []string{self, "fake-agent"}
+		a, err := call(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.pane(a.Pane)
+	}
+	one := open(Request{Workspace: w.Workspace, Name: "one"})
+	two := open(Request{Workspace: w.Workspace, Name: "two", Tab: "one"})
+	inside := open(Request{Dir: dir + "/sub"})
+	elsewhere := open(Request{Dir: "/usr"})
+	if one.Dir != dir || one.Tab != two.Tab || inside.Workspace != w.Workspace || inside.Tab == one.Tab || elsewhere.Workspace == w.Workspace {
+		t.Errorf("%+v %+v %+v %+v", one, two, inside, elsewhere)
+	}
+	if h := open(Request{Dir: "~"}); open(Request{Dir: "~/other"}).Workspace == h.Workspace || f.pane(h.ID).Workspace != h.Workspace {
+		t.Error("a project in the home folder got no workspace of its own")
+	}
+	if _, err := call(Request{Op: "move", Pane: two.ID}); err != nil || f.pane(two.ID).Tab == one.Tab {
+		t.Error("still together", err)
+	}
+	if _, err := call(Request{Op: "move", Pane: elsewhere.ID, Tab: one.Tab}); err == nil {
+		t.Error("into another workspace's tab")
+	}
+	if _, err := call(Request{Op: "workspace-close", Workspace: w.Workspace}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := call(Request{Op: "ls"})
+	if len(a.Panes) != 3 || len(a.Workspaces) != 3 || !fileExists(dir) {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestStartingAgainAfterTermuxEnded(t *testing.T) {
+	f := begin(t)
+	id := f.agent("one")
+	_, _ = tmux("kill-server")
+	f.until("it is stopped", func() bool { return f.pane(id).Stopped })
+	if _, err := call(Request{Op: "again", Pane: id}); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(id, "idle")
+	f.typed(id, "exit 4")
+	f.until("it failed", func() bool { return f.pane(id).Exited })
+	if _, err := call(Request{Op: "again", Pane: id}); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(id, "idle")
+	if _, err := call(Request{Op: "again", Pane: id}); err == nil {
+		t.Error("two of it")
+	}
+}
+
+func TestResumeIsTheProgramsOwnWord(t *testing.T) {
+	// The example of the specification has another token; this one is made the same way.
+	body := "pid=1:time=2:argv=" + base64.StdEncoding.EncodeToString([]byte("claude")) + "," + base64.StdEncoding.EncodeToString([]byte("--resume")) + "," + base64.StdEncoding.EncodeToString([]byte("abc"))
+	mac := sha256.Sum256([]byte(body + ":secret"))
+	osc := "7577;" + body + ":mac=" + hex.EncodeToString(mac[:])
+	if got, ok := parseResume(osc, "secret"); !ok || !slices.Equal(got, []string{"--resume", "abc"}) {
+		t.Error(got, ok)
+	}
+	if _, ok := parseResume(osc, "other"); ok {
+		t.Error("anyone could say it")
+	}
+	if _, ok := parseResume("7501;state=done", "secret"); ok {
+		t.Error("not a resume")
+	}
 }
 
 func TestScrolledBackTypingStillArrives(t *testing.T) {

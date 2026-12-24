@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -19,14 +23,63 @@ var version = "dev"
 
 const usage = `usage: wei <command>
 
-  ls [--json]                      the panes and what they are doing
-  new [shell|agy] [name] [folder]  open a pane
-  rename <pane> <name>
-  close <pane>                     end a pane and what runs in it
-  start                            start the server if it isn't running, and print how to reach it
-  stop                             end every pane, and the server
+  ls [--json]                         the panes and what they are doing
+  ask NAME "text" [--timeout SECONDS] ask another agent, and wait for its answer
+  send NAME "text"                    tell another agent something
+  reply "text"                        answer what you were just asked
+  spawn KIND [NAME] ["task"] [--beside NAME] [--dir FOLDER]
+                                      open a pane: claude, codex, agy, pi, shell, ubuntu
+  type NAME "command"                 type a command into a shell
+  read NAME [--lines N]               the end of what a pane shows
+  wait NAME [--until STATE,…] [--timeout SECONDS]
+  rename NAME NEWNAME
+  close NAME                          end a pane and what runs in it
+  start                               start the server if it isn't running, and print how to reach it
+  stop                                end every pane, and the server
+  guide                               how agents work together here
   version
+
+"-" as the text reads it from standard input. NAME is a pane's name or id.
 `
+
+// options takes --name value pairs out of args.
+func options(args []string, names ...string) (rest []string, opt map[string]string, err error) {
+	opt = map[string]string{}
+	for i := 0; i < len(args); i++ {
+		name, value, joined := strings.Cut(args[i], "=")
+		if !slices.Contains(names, strings.TrimPrefix(name, "--")) || !strings.HasPrefix(name, "--") {
+			rest = append(rest, args[i])
+			continue
+		}
+		if !joined {
+			if i++; i == len(args) {
+				return nil, nil, fmt.Errorf("%s needs a value", name)
+			}
+			value = args[i]
+		}
+		opt[name[2:]] = value
+	}
+	return
+}
+
+// text is an argument, or standard input for "-".
+func text(args []string) (string, error) {
+	if len(args) == 1 && args[0] == "-" {
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, maxText+1))
+		return string(b), err
+	}
+	return strings.Join(args, " "), nil
+}
+
+func seconds(s string, or int) int {
+	if n, err := strconv.Atoi(strings.TrimSuffix(s, "s")); err == nil && n >= 0 {
+		return n
+	}
+	return or
+}
+
+// me is the pane this runs in, or empty for the user's own shell elsewhere. A shell pane is the user's too.
+func me() string { return os.Getenv("WEI_PANE") }
 
 func main() {
 	args := os.Args[1:]
@@ -65,39 +118,120 @@ func main() {
 			break
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		for _, p := range a.Panes {
-			state := p.State
-			if p.Kind != "" {
-				state += " (" + p.Kind + ")"
+		for _, ws := range a.Workspaces {
+			fmt.Fprintf(w, "%s (%s)\n", ws.Name, ws.Dir)
+			for _, p := range a.Panes {
+				if p.Workspace != ws.ID {
+					continue
+				}
+				state := p.State
+				if p.Kind != "" {
+					state += " (" + p.Kind + ")"
+				}
+				switch {
+				case p.Exited:
+					state = fmt.Sprintf("failed (%d)", p.Code)
+				case p.Stopped:
+					state = "stopped"
+				case state == "":
+					state = "-"
+				}
+				you := ""
+				if p.ID == me() {
+					you = " (you)"
+				}
+				fmt.Fprintf(w, "  %s%s\t%s\t%s\t%s\t%s\n", p.Name, you, p.Type, state, p.ID, p.Msg)
 			}
-			if p.Exited {
-				state = fmt.Sprintf("exited (%d)", p.Code)
-			}
-			if state == "" {
-				state = "-"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Type, state, p.Msg)
 		}
 		_ = w.Flush()
-	case "new":
-		kind := arg(1)
-		if kind == "" {
-			kind = "shell"
+	case "spawn", "new":
+		rest, opt, e := options(args[1:], "beside", "dir")
+		if e != nil || len(rest) == 0 {
+			err = errors.Join(e, errors.New("which kind? "+strings.Join(kinds, ", ")))
+			break
 		}
-		dir := arg(3)
-		if dir == "" {
-			dir, _ = os.Getwd()
+		q := Request{Op: "new", Type: rest[0], Tab: opt["beside"], Dir: opt["dir"], From: me()}
+		if len(rest) > 1 {
+			q.Name = rest[1]
 		}
-		var a Answer
-		if _, err = start(); err == nil {
-			if a, err = call(Request{Op: "new", Type: kind, Name: arg(2), Dir: dir}); err == nil {
-				fmt.Println(a.Pane)
+		if q.From == "" {
+			if _, err = start(); err != nil {
+				break
+			}
+			if q.Dir == "" {
+				q.Dir, _ = os.Getwd()
 			}
 		}
+		var a Answer
+		if a, err = call(q); err != nil {
+			break
+		}
+		fmt.Println(a.Pane)
+		if len(rest) > 2 {
+			var t string
+			if t, err = text(rest[2:]); err != nil {
+				break
+			}
+			if a, err = call(Request{Op: "ask", From: me(), Pane: a.Pane, Text: t}); err == nil && me() != "" {
+				fmt.Println("It is starting, and gets the task as soon as it is ready. Its answer will come to you as a message: go on, or finish your turn.")
+			}
+		}
+	case "ask", "send":
+		rest, opt, e := options(args[1:], "timeout")
+		if e != nil || len(rest) < 2 {
+			err = errors.Join(e, errors.New(`who, and what? wei `+args[0]+` NAME "text"`))
+			break
+		}
+		var t string
+		if t, err = text(rest[1:]); err != nil {
+			break
+		}
+		q := Request{Op: args[0], From: me(), Pane: rest[0], Text: t}
+		if q.Op == "ask" {
+			q.Wait = seconds(opt["timeout"], 90) // shorter than the agents' own limits for a command
+		}
+		err = print(call(q))
+	case "reply":
+		var t string
+		if t, err = text(args[1:]); err != nil {
+			break
+		}
+		if me() == "" {
+			err = errors.New("only an agent in a pane can answer")
+			break
+		}
+		_, err = call(Request{Op: "reply", From: me(), Text: t})
+	case "type":
+		var t string
+		if len(args) < 3 {
+			err = errors.New(`where, and what? wei type NAME "command"`)
+		} else if t, err = text(args[2:]); err == nil {
+			_, err = call(Request{Op: "type", From: me(), Pane: args[1], Text: t})
+		}
+	case "read":
+		rest, opt, e := options(args[1:], "lines")
+		if e != nil || len(rest) != 1 {
+			err = errors.Join(e, errors.New("which pane?"))
+			break
+		}
+		err = print(call(Request{Op: "read", From: me(), Pane: rest[0], Lines: seconds(opt["lines"], 40)}))
+	case "wait":
+		rest, opt, e := options(args[1:], "until", "timeout")
+		if e != nil || len(rest) != 1 {
+			err = errors.Join(e, errors.New("which pane?"))
+			break
+		}
+		until := strings.Split(opt["until"], ",")
+		if opt["until"] == "" {
+			until = []string{"done", "idle", "blocked", "error"}
+		}
+		err = print(call(Request{Op: "wait", From: me(), Pane: rest[0], Until: until, Wait: seconds(opt["timeout"], 90)}))
 	case "rename":
 		_, err = call(Request{Op: "rename", Pane: arg(1), Name: arg(2)})
 	case "close":
-		_, err = call(Request{Op: "close", Pane: arg(1)})
+		_, err = call(Request{Op: "close", From: me(), Pane: arg(1)})
+	case "guide":
+		_, err = os.Stdout.Write(guide)
 	case "stop":
 		_, err = call(Request{Op: "stop"})
 	case "settle": // tmux: a program ended
@@ -114,25 +248,13 @@ func main() {
 	}
 }
 
-// profile is how to start a kind of pane.
-func profile(kind string) ([]string, error) {
-	switch kind {
-	case "shell":
-		sh := "/bin/sh"
-		if p := os.Getenv("PREFIX"); p != "" {
-			sh = p + "/bin/bash"
-		} else if e := os.Getenv("SHELL"); e != "" {
-			sh = e
-		}
-		return []string{sh, "-l"}, nil
-	case "agy":
-		p := filepath.Join(os.Getenv("HOME"), ".local/bin/agy")
-		if !fileExists(p) {
-			return nil, errors.New("Antigravity is not installed")
-		}
-		return []string{p}, nil
+var kinds = []string{"claude", "codex", "agy", "pi", "shell", "ubuntu"}
+
+func print(a Answer, err error) error {
+	if err == nil {
+		fmt.Println(a.Text)
 	}
-	return nil, fmt.Errorf("unknown kind of pane: %s", plain(kind))
+	return err
 }
 
 // start makes sure a server of this version runs, and says how to reach it. A server of another version is replaced; the

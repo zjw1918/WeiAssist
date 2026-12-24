@@ -32,6 +32,13 @@
         <item quantity="one">%1$d task running</item>
         <item quantity="other">%1$d tasks running</item>
     </plurals>
+    <!-- Agents in the workspaces (terminals in Termux). -->
+    <plurals name="notif_panes">
+        <item quantity="one">%1$d agent working in your workspaces</item>
+        <item quantity="other">%1$d agents working in your workspaces</item>
+    </plurals>
+    <string name="notif_pane_waits">It waits for you in its terminal.</string>
+    <string name="notif_pane_ended">See its terminal.</string>
     <string name="continue_task">The app was restarted while you were working on this task. Look at the screen again and continue where you left off.</string>
     <string name="supervisor_title">Supervisor</string>
     <string name="confirm_delete_session">Delete the session “%1$s”?</string>

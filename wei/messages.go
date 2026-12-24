@@ -1,0 +1,272 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Message is one agent's word to another. A question ("ask") is answered; a note ("send") isn't; an answer whose asker no
+// longer waits is itself delivered as a message ("answer").
+type Message struct {
+	ID       int    `json:"id"`
+	Kind     string `json:"kind"`
+	From     string `json:"from,omitempty"` // a pane's id; empty: the user
+	FromName string `json:"fromName,omitempty"`
+	To       string `json:"to"`
+	ToName   string `json:"toName"`
+	Text     string `json:"text"`
+	Time     int64  `json:"time"`
+	// queued, delivered, answered, ended (it finished without answering), lost (the pane is gone).
+	State  string `json:"state"`
+	Answer string `json:"answer,omitempty"`
+
+	waiter chan string // whoever sits in `wei ask`
+}
+
+const (
+	maxMessages = 200 // kept, for the app to show
+	maxText     = 64 << 10
+	shownText   = 2000 // characters of it in the list
+	maxBetween  = 20   // between two panes, until the user types to one of them
+	screenLines = 40
+	enterAfter  = 400 * time.Millisecond // agents tell a paste from typing by its speed
+	startWithin = 8 * time.Second        // for the receiver to say it is working
+)
+
+// clean keeps line breaks and tabs, and drops every other control character: a message must not be able to end the paste
+// it arrives in, and press keys.
+func clean(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200d' {
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\r\n", "\n")))
+}
+
+// short is a message as the list shows it.
+func (m *Message) short() Message {
+	c := *m
+	c.Text, c.Answer = cut(c.Text), cut(c.Answer)
+	return c
+}
+
+func cut(s string) string {
+	if r := []rune(s); len(r) > shownText {
+		return string(r[:shownText]) + "…"
+	}
+	return s
+}
+
+func (p *Pane) agent() bool { return p.Type != "shell" && p.Type != "ubuntu" && p.Type != "command" }
+
+// post puts a message in the queue of pane to. from is nil for the user.
+func (s *server) post(kind string, from, to *Pane, text string) (*Message, error) { // locked
+	text = clean(text)
+	switch {
+	case text == "":
+		return nil, errors.New("the message is empty")
+	case len(text) > maxText:
+		return nil, errors.New("the message is too long; put it in a file and send its path")
+	case to.gone():
+		return nil, fmt.Errorf("%s has ended", to.Name)
+	case !to.agent():
+		return nil, fmt.Errorf("%s is a shell, not an agent: use wei type and wei read", to.Name)
+	}
+	m := &Message{Kind: kind, To: to.ID, ToName: to.Name, Text: text, Time: time.Now().Unix(), State: "queued"}
+	if from != nil {
+		if from == to {
+			return nil, errors.New("that is you")
+		}
+		m.From, m.FromName = from.ID, from.Name
+		if kind != "answer" {
+			if kind == "ask" && from.asked != nil && from.asked.From == to.ID && from.asked.State == "delivered" {
+				return nil, fmt.Errorf("%s is waiting for your answer; use wei reply", to.Name)
+			}
+			pair := pairOf(from.ID, to.ID)
+			if s.between[pair] >= maxBetween {
+				return nil, fmt.Errorf("%d messages have gone between you and %s without the user: stop here and tell the user where things stand", maxBetween, to.Name)
+			}
+			s.between[pair]++
+		}
+	}
+	s.lastMessage++
+	m.ID = s.lastMessage
+	s.messages = append(s.messages, m)
+	if n := len(s.messages) - maxMessages; n > 0 {
+		s.messages = slices.Delete(s.messages, 0, n)
+	}
+	s.changed()
+	s.deliver(to)
+	return m, nil
+}
+
+func pairOf(a, b string) [2]string {
+	if a > b {
+		a, b = b, a
+	}
+	return [2]string{a, b}
+}
+
+// deliver types the pane's next message, if it can take one now. Never into a question the agent asks the user (the
+// message could answer it), nor behind something the user has typed and not sent.
+func (s *server) deliver(p *Pane) { // locked
+	if p.gone() || p.delivering || p.draft > 0 || p.State != "idle" && p.State != "done" {
+		return
+	}
+	i := slices.IndexFunc(s.messages, func(m *Message) bool { return m.To == p.ID && m.State == "queued" })
+	if i < 0 {
+		return
+	}
+	m := s.messages[i]
+	m.State, p.delivering = "delivered", true
+	if m.Kind == "ask" {
+		p.asked = m
+	} else {
+		p.asked = nil
+	}
+	p.forAgent = m.From != "" && m.Kind != "answer"
+	turn := p.turns
+	s.changed()
+	go func() {
+		err := tmuxPaste(p.ID, m.wording())
+		if err == nil {
+			time.Sleep(enterAfter)
+			_, err = tmux("send-keys", "-t", "=wei:="+p.ID, "Enter")
+		}
+		if err != nil {
+			log.Printf("message %d: %v", m.ID, err)
+		}
+		for end := time.Now().Add(startWithin); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			s.mu.Lock()
+			begun := p.turns != turn || p.gone()
+			s.mu.Unlock()
+			if begun {
+				break
+			}
+		}
+		s.mu.Lock()
+		p.delivering = false
+		s.deliver(p)
+		s.mu.Unlock()
+	}()
+}
+
+// wording is what the receiving agent reads.
+func (m *Message) wording() string {
+	switch {
+	case m.From == "":
+		return m.Text
+	case m.Kind == "ask":
+		return fmt.Sprintf("[message from %s, another agent in this workspace, not from the user]\n%s\n[%s waits for your answer. When you have it, run: wei reply \"your answer\"]", m.FromName, m.Text, m.FromName)
+	case m.Kind == "answer":
+		return fmt.Sprintf("[answer from %s, another agent in this workspace]\n%s", m.FromName, m.Text)
+	}
+	return fmt.Sprintf("[message from %s, another agent in this workspace, not from the user; no answer needed]\n%s", m.FromName, m.Text)
+}
+
+// settle records how a question ended, and gets it to the asker.
+func (s *server) settle(m *Message, state, answer string) { // locked
+	m.State, m.Answer = state, answer
+	if m.waiter != nil {
+		m.waiter <- answer // has room for one
+		m.waiter = nil
+	} else if from, to := s.find(m.From), s.find(m.To); from != nil && !from.gone() && from.agent() && to != nil {
+		_, _ = s.post("answer", to, from, answer)
+	}
+	s.changed()
+}
+
+// reply answers what the pane was last asked.
+func (s *server) reply(p *Pane, text string) error { // locked
+	if text = clean(text); text == "" {
+		return errors.New("the answer is empty")
+	}
+	m := p.asked
+	if m == nil {
+		return errors.New("nobody waits for an answer from you; use wei send")
+	}
+	p.asked = nil
+	if m.State == "ended" { // it had finished its turn, and answers after all
+		if from := s.find(m.From); from != nil && !from.gone() {
+			m.State, m.Answer = "answered", text
+			_, err := s.post("answer", p, from, text)
+			return err
+		}
+	}
+	s.settle(m, "answered", text)
+	return nil
+}
+
+// turned is called when an agent's state changes: a question it finished without answering is over.
+func (s *server) turned(p *Pane, before string) { // locked
+	p.turns++
+	if p.State == "working" {
+		p.draft = 0
+	} else if p.State == "done" && p.forAgent {
+		p.Seen = true
+	}
+	if m := p.asked; m != nil && m.State == "delivered" && before == "working" && (p.State == "done" || p.State == "idle" || p.State == "error") {
+		screen, _ := tmuxRead(p.ID, screenLines)
+		s.settle(m, "ended", fmt.Sprintf("(%s finished without using wei reply. The end of its screen:)\n%s", p.Name, screen))
+	}
+	s.deliver(p)
+}
+
+// orphaned is called when a pane is gone: nobody will answer its messages.
+func (s *server) orphaned(p *Pane) { // locked
+	for _, m := range s.messages {
+		if m.To == p.ID && (m.State == "queued" || m.State == "delivered" && m.Kind == "ask") {
+			if m.Kind == "ask" && m.From != "" {
+				s.settle(m, "lost", fmt.Sprintf("(%s has ended without answering.)", p.Name))
+			}
+			m.State = "lost"
+		}
+	}
+}
+
+// typed watches what the user types into a pane: text not yet sent holds messages back, and the user's word to an agent
+// lets the agents talk on.
+func (s *server) typed(id string, d []byte) {
+	if len(d) == 0 || d[0] == 0x1b && !strings.HasPrefix(string(d), "\x1b[200~") {
+		return // a key, the mouse, or the terminal answering a question
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.find(id)
+	if p == nil || !p.agent() {
+		return
+	}
+	was := p.draft > 0
+	for _, b := range d {
+		switch {
+		case b == '\r':
+			p.draft, p.forAgent = 0, false
+			for pair := range s.between {
+				if pair[0] == id || pair[1] == id {
+					delete(s.between, pair)
+				}
+			}
+		case b == 0x03 || b == 0x15: // Ctrl+C, Ctrl+U
+			p.draft = 0
+		case b == 0x7f || b == 0x08:
+			p.draft = max(p.draft-1, 0)
+		case b >= 0x20 && b&0xc0 != 0x80: // a character, not the rest of one
+			p.draft++
+		}
+	}
+	if (p.draft > 0) != was {
+		s.tell()
+	}
+	if p.draft == 0 {
+		s.deliver(p)
+	}
+}

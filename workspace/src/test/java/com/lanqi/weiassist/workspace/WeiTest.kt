@@ -43,16 +43,44 @@ class WeiTest {
     }
 
     @Test fun readsPanesAndWhatTheyNeed() {
-        val panes = Wei.parse(JSONObject("""{"panes":[
+        val panes = Snapshot.parse(JSONObject("""{"panes":[
             {"id":"p1","name":"a","type":"agy","dir":"/x","state":"blocked","kind":"permission","msg":"rm","seen":true},
             {"id":"p2","state":"done","seen":false},{"id":"p3","state":"done","seen":true},
-            {"id":"p4","exited":true,"code":3,"seen":true},{"id":"p5","state":"flying"},{"id":"p6","state":"working"}]}"""))
+            {"id":"p4","exited":true,"code":3,"seen":true},{"id":"p5","state":"flying"},{"id":"p6","state":"working"}]}""")).panes
         assertEquals(
             listOf(Pane.Need.You, Pane.Need.Done, Pane.Need.Nothing, Pane.Need.Failed, Pane.Need.Nothing, Pane.Need.Working),
             panes.map { it.need },
         )
         assertEquals(PaneState.Unknown, panes[4].state)
         assertEquals("permission", panes[0].kind)
+    }
+
+    @Test fun readsWorkspacesTabsMessagesAndAgents() {
+        val now = Snapshot.parse(JSONObject("""{"workspaces":[{"id":"w1","name":"Game","dir":"/g"}],"agents":{"claude":true,"pi":false},
+            "panes":[{"id":"a","workspace":"w1","tab":"t1","type":"claude"},{"id":"b","workspace":"w1","tab":"t2","type":"shell"},
+                {"id":"c","workspace":"w1","tab":"t1","parent":"a","queued":2,"typing":true},{"id":"d","workspace":"w2","tab":"t1","stopped":true,"state":"blocked"}],
+            "messages":[{"id":1,"kind":"ask","from":"a","to":"c","state":"answered","answer":"yes"},{"id":2,"kind":"send","to":"a","state":"queued"}]}"""))
+        assertEquals(listOf(listOf("a", "c"), listOf("b")), now.tabs("w1").map { t -> t.map { it.id } })
+        assertEquals(listOf(true, false), now.panes.take(2).map { it.isAgent })
+        assertEquals(Pane.Need.Nothing, now.pane("d")!!.need)
+        assertEquals(1, now.lastMessage("c")!!.id)
+        assertEquals(Message.State.Answered, now.messages[0].state)
+        assertEquals(mapOf("claude" to true, "pi" to false), now.agents)
+        assertEquals(Snapshot(), Snapshot.parse(JSONObject("{}"))) // all is empty at first
+    }
+
+    @Test fun newsIsToldOnceAndTakenBack() {
+        val news = PaneNews()
+        fun pane(s: PaneState, since: Long, seen: Boolean = false) = listOf(Pane("p", "p", "claude", "/", state = s, since = since, seen = seen))
+        fun kinds(l: List<Pane>) = news.next(l).map { it::class.simpleName }
+        assertEquals(emptyList<String>(), kinds(pane(PaneState.Blocked, 1))) // already so when the app came
+        assertEquals(listOf("Over"), kinds(pane(PaneState.Working, 2)))
+        assertEquals(listOf("Told"), kinds(pane(PaneState.Blocked, 3)))
+        assertEquals(emptyList<String>(), kinds(pane(PaneState.Blocked, 3)))
+        assertEquals(listOf("Told"), kinds(pane(PaneState.Done, 4)))
+        assertEquals(listOf("Over"), kinds(pane(PaneState.Done, 4, seen = true)))
+        assertEquals(listOf("Told"), kinds(pane(PaneState.Blocked, 5)))
+        assertEquals(listOf("Over"), kinds(emptyList()))
     }
 
     @Test fun aRequestCarriesTheTokenAndARefusalIsSaid() = runBlocking {
@@ -121,7 +149,7 @@ class WeiTest {
         kotlin.concurrent.thread {
             accept().run { line("""{"panes":[]}"""); line("""{"panes":[{"id":"p1"}]}"""); Thread.sleep(200); s.close() }
         }
-        val error = runCatching { withTimeout(5000) { Wei.panes(address).collect { seen.q.add("${it.size}") } } }.exceptionOrNull()
+        val error = runCatching { withTimeout(5000) { Wei.watch(address).collect { seen.q.add("${it.panes.size}") } } }.exceptionOrNull()
         assertTrue("$error", error is java.io.IOException)
         assertEquals(listOf("0", "1"), listOf(seen.next(), seen.next()))
     }

@@ -3,7 +3,7 @@ package com.lanqi.weiassist.agent
 import android.content.Context
 import android.util.Log
 import com.lanqi.weiassist.core.SecureStore
-import com.lanqi.weiassist.workspace.Pane
+import com.lanqi.weiassist.workspace.Snapshot
 import com.lanqi.weiassist.workspace.Wei
 import com.lanqi.weiassist.workspace.WeiAddress
 import com.lanqi.weiassist.workspace.WeiException
@@ -40,7 +40,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         data object Starting : State
         /** Termux can't run it: [needsSetup] when its own setup is what is missing. */
         data class Problem(val text: String, val needsSetup: Boolean) : State
-        data class On(val panes: List<Pane>) : State
+        data class On(val now: Snapshot) : State
     }
 
     private val _state = MutableStateFlow<State>(State.Starting)
@@ -89,10 +89,10 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         while (true) {
             val wanted = wakes.value != seen
             seen = wakes.value
-            val a = if (wanted) address() else known
+            val a = if (wanted) address() else known?.takeIf { current(it) }
             if (a != null) {
                 try {
-                    Wei.panes(a).collect { _state.value = State.On(it) }
+                    Wei.watch(a).collect { _state.value = State.On(it) }
                 } catch (e: WeiException) {
                     Log.w(TAG, "wei: ${e.message}")
                     known = null
@@ -102,7 +102,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             // Lost while in use: it may only have been replaced, or have ended with its last pane's Termux.
             if (_state.value is State.On) {
                 delay(1_000)
-                known?.let { k -> runCatching { Wei.panes(k).collect { _state.value = State.On(it) } } }
+                known?.let { k -> runCatching { Wei.watch(k).collect { _state.value = State.On(it) } } }
                 _state.value = State.Starting
             }
             wakes.first { it != seen }
@@ -112,13 +112,14 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     /** Where wei listens, installed and started first if need be; null (and [state] says why) when it can't be. */
     suspend fun address(): WeiAddress? = starting.withLock {
         withContext(Dispatchers.IO) {
-            known?.let { k ->
-                val hello = runCatching { Wei.call(k, JSONObject().put("op", "hello")) }.getOrNull()
-                if (hello?.optString("version") == version) return@withContext k
-            }
+            known?.let { if (current(it)) return@withContext it }
             start().also { known = it }
         }
     }
+
+    /** Whether this app's own wei answers there. After an update an older one may, until [start] replaces it. */
+    private suspend fun current(a: WeiAddress): Boolean =
+        runCatching { Wei.call(a, JSONObject().put("op", "hello")) }.getOrNull()?.optString("version") == version
 
     private suspend fun start(): WeiAddress? {
         termux.setupProblem()?.let { return problem(it, needsSetup = true) }
@@ -175,11 +176,28 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         Wei.call(a, o)
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
 
-    /** Open a pane running [type] (`shell`, `agy`) in [dir]; its id. */
-    suspend fun open(type: String, name: String, dir: String): Result<String> {
-        val r = request(JSONObject().put("op", "new").put("type", type).put("name", name.trim()).put("dir", dir.trim()))
-        return r.map { it.getString("pane") }
+    /** The pane on screen: what happens there needs no notification. */
+    @Volatile var viewing: String? = null
+
+    /**
+     * Open a pane running [type] (`claude`, `codex`, `agy`, `pi`, `shell`, `ubuntu`), in [workspace] or else in the one [dir]
+     * belongs to; beside the panes of [tab], or in a tab of its own. Its id. An agent that isn't installed installs itself there.
+     */
+    suspend fun open(type: String, name: String = "", dir: String = "", workspace: String = "", tab: String = ""): Result<String> {
+        val o = JSONObject().put("op", "new").put("type", type).put("name", name.trim()).put("dir", dir.trim()).put("workspace", workspace).put("tab", tab)
+        return request(o).map { it.getString("pane") }
     }
+
+    /** Start a pane that ended, where it was; an agent goes on with its conversation if it told wei how. */
+    suspend fun again(pane: String): Result<Unit> = request(JSONObject().put("op", "again").put("pane", pane)).map { }
+
+    /** Show a pane beside those of [tab], or in a tab of its own (empty). */
+    suspend fun move(pane: String, tab: String): Result<Unit> = request(JSONObject().put("op", "move").put("pane", pane).put("tab", tab)).map { }
+
+    suspend fun renameWorkspace(id: String, name: String): Result<Unit> = request(JSONObject().put("op", "workspace").put("workspace", id).put("name", name)).map { }
+
+    /** End a workspace's panes and take it off the list. Its folder stays. */
+    suspend fun closeWorkspace(id: String): Result<Unit> = request(JSONObject().put("op", "workspace-close").put("workspace", id)).map { }
 
     suspend fun rename(pane: String, name: String): Result<Unit> = request(JSONObject().put("op", "rename").put("pane", pane).put("name", name)).map { }
 
@@ -190,7 +208,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     suspend fun stopAll() {
         if (termux.setupProblem() != null) return
         termux.execute(arrayOf("-c", STOP), 30)
-        _state.value = State.On(emptyList())
+        _state.value = State.On(Snapshot(workspaces = (_state.value as? State.On)?.now?.workspaces.orEmpty()))
     }
 
     /** The user closed the app. */

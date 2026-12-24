@@ -46,6 +46,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             com.lanqi.weiassist.ui.DictationTarget.NewSession -> input = add(input, text)
             com.lanqi.weiassist.ui.DictationTarget.Reply -> reply = add(reply, text)
             com.lanqi.weiassist.ui.DictationTarget.Supervisor -> supervisorInput = add(supervisorInput, text)
+            com.lanqi.weiassist.ui.DictationTarget.Pane -> openPane.value?.let { paneInput[it] = add(paneInput[it].orEmpty(), text) }
         }
     }
     private val controller = MutableStateFlow<AgentController?>(null)
@@ -231,6 +232,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, com.lanqi.weiassist.agent.Workspaces.State.Starting)
     /** The pane on screen, or null for the list. */
     val openPane = MutableStateFlow<String?>(null)
+    /** Messages being written, by pane. */
+    val paneInput = androidx.compose.runtime.mutableStateMapOf<String, String>()
     fun stopWorkspaces() { viewModelScope.launch { workspaces?.stopAll() } }
 
     /** The AI gateway (magpie in Termux), for its setup screen. */

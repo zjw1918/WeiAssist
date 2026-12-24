@@ -74,12 +74,15 @@ class MainActivity : ComponentActivity() {
         debugTask.value = task
     }
 
+    /** The workspace pane whose notification was tapped. */
+    val openPane = androidx.compose.runtime.mutableStateOf<String?>(null)
     /** A session to open (from a result notification). */
     val openSession = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(com.lanqi.weiassist.agent.AgentService.EXTRA_SESSION)?.let { openSession.value = it }
+        intent.getStringExtra(com.lanqi.weiassist.agent.AgentService.EXTRA_PANE)?.let { openPane.value = it }
         readDebug(intent)
         // Debug builds: `--ez crashPi true` crashes Pi's renderer to test recovery.
         if (BuildConfig.DEBUG && intent.getBooleanExtra("crashPi", false)) viewModels<AppViewModel>().value.debugCrashRuntime()
@@ -93,6 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Only on a fresh launch: a recreated activity keeps its first intent, and reading it again would start its task again.
         if (savedInstanceState == null) readDebug(intent)
+        if (savedInstanceState == null) openPane.value = intent.getStringExtra(com.lanqi.weiassist.agent.AgentService.EXTRA_PANE)
         if (savedInstanceState == null) openSession.value = intent.getStringExtra(com.lanqi.weiassist.agent.AgentService.EXTRA_SESSION)
         enableEdgeToEdge()
         setContent { AppTheme { App() } }
@@ -121,6 +125,7 @@ fun MainActivity.App(vm: AppViewModel = viewModel()) {
         debugMock?.let(vm::setMock); debugSupervise.value = null
         vm.askSupervisor(text)
     }
+    LaunchedEffect(openPane.value) { openPane.value?.let { vm.open(null); vm.openPane.value = it; openPane.value = null } }
     LaunchedEffect(openSession.value) { openSession.value?.let { vm.open(it); openSession.value = null } }
     // Pi asks for the sign-in page to be opened; show it in Chrome as a Custom Tab.
     LaunchedEffect(Unit) {

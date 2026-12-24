@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -26,10 +25,10 @@ class WeiException(message: String) : IOException(message)
 /** Requests to `wei serve` (wei/proto.go): a line of JSON each way, over loopback. */
 object Wei {
     /** The revision of wei's API this app speaks. */
-    const val REVISION = 1
+    const val REVISION = 2
     private const val CONNECT_MS = 2_000
     private const val ANSWER_MS = 20_000
-    private const val MAX_LINE = 1 shl 20
+    private const val MAX_LINE = 4 shl 20
 
     internal fun open(address: WeiAddress, request: JSONObject): Pair<Socket, BufferedInputStream> {
         val s = Socket()
@@ -64,22 +63,17 @@ object Wei {
         s.use { answer(input) }
     }
 
-    /** Every pane, now and after each change. Fails with an [IOException] when the connection ends. */
-    fun panes(address: WeiAddress): Flow<List<Pane>> = callbackFlow {
+    /** Everything, now and after each change. Fails with an [IOException] when the connection ends. */
+    fun watch(address: WeiAddress): Flow<Snapshot> = callbackFlow {
         val (s, input) = open(address, JSONObject().put("op", "events"))
         s.soTimeout = 0
         thread(name = "wei-events", isDaemon = true) {
             try {
-                while (true) trySend(parse(answer(input)))
+                while (true) trySend(Snapshot.parse(answer(input)))
             } catch (e: Exception) {
                 close(e as? IOException ?: IOException(e))
             }
         }
         awaitClose { s.close() }
     }.flowOn(Dispatchers.IO)
-
-    internal fun parse(o: JSONObject): List<Pane> {
-        val a = o.optJSONArray("panes") ?: JSONArray()
-        return (0 until a.length()).map { Pane.parse(a.getJSONObject(it)) }
-    }
 }

@@ -50,7 +50,7 @@ import java.io.File
 import kotlin.math.sqrt
 
 /** The text box speech goes into. */
-enum class DictationTarget { NewSession, Reply, Supervisor }
+enum class DictationTarget { NewSession, Reply, Supervisor, Pane }
 
 /**
  * Speech to text through the user's voice server: records, sends, and hands the text to [deliver], which puts it in the

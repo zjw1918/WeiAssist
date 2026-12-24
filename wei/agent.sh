@@ -1,0 +1,104 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Written by wei; changes are lost.
+# agent KIND [arguments]: starts a coding agent in this pane, and installs it first if it isn't there. The install happens
+# here, in the pane, so the user sees it and can answer it. Agents are installed as their makers publish them.
+set -o pipefail
+kind="$1"; shift
+say() { printf '\033[1;36m%s\033[0m\n' "$*"; }
+die() { printf '\033[1;31m%s\033[0m\n' "$*"; exit 1; }
+guide="$(cat "$WEI_HOME/guide.md")"
+
+# ---- in Ubuntu ----
+if [ "$WEI_INSIDE" = 1 ]; then
+	unset WEI_INSIDE
+	export PATH="$WEI_HOME/bin:/root/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	miss=; for t in curl git rg xz; do command -v $t > /dev/null || miss=1; done
+	if [ -n "$miss" ]; then
+		say "Installing curl, git and ripgrep in Ubuntu…"
+		export DEBIAN_FRONTEND=noninteractive
+		apt-get update -y && apt-get install -y curl ca-certificates git ripgrep xz-utils || die "Ubuntu could not install them."
+	fi
+	case "$kind" in
+	claude)
+		if [ ! -x /root/.local/bin/claude ]; then
+			say "Installing Claude Code with Anthropic's installer…"
+			curl -fsSL https://claude.ai/install.sh | bash || die "Claude Code could not be installed."
+		fi
+		# Talking to the other panes needs no permission each time; starting and ending them does, like everything else.
+		exec claude --append-system-prompt "$guide" --settings '{"permissions":{"allow":["Bash(wei ls:*)","Bash(wei ask:*)","Bash(wei send:*)","Bash(wei reply:*)","Bash(wei read:*)","Bash(wei wait:*)"]}}' "$@" ;;
+	shell) exec bash -l ;;
+	esac
+	die "Unknown agent: $kind"
+fi
+
+# ---- in Termux ----
+export PATH="$WEI_HOME/bin:$PATH"
+packages() { # Termux packages, without questions
+	o=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+	say "Installing $* in Termux…"
+	# A Termux that is behind must be upgraded first, or new packages don't fit its libraries.
+	pkg install -y "${o[@]}" "$@" || { pkg upgrade -y "${o[@]}" && pkg install -y "${o[@]}" "$@"; }
+}
+npm_agent() { # name, package, npm's options…; the one the user has in Termux already is used as it is
+	n="$1"; p="$2"; shift 2
+	{ command -v node > /dev/null && command -v npm > /dev/null; } || packages nodejs-lts || die "Termux could not install Node."
+	say "Installing $p…"
+	mkdir -p "$WEI_HOME/npm/$n/lib"
+	curl -fsS -o /dev/null --connect-timeout 10 https://registry.npmjs.org/-/ping || set -- "$@" --registry=https://registry.npmmirror.com
+	npm i -g --prefix "$WEI_HOME/npm/$n" --no-fund --no-audit "$@" "$p" || die "$p could not be installed."
+}
+case "$kind" in
+agy)
+	[ -x "$HOME/.local/bin/agy" ] || die "Antigravity is not installed: set it up in WeiAssist → Settings."
+	# It reads skills from the folders it is given, for this launch only.
+	s="$WEI_HOME/skill/.agents/skills/wei"; mkdir -p "$s"
+	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one.\n---\n%s\n' "$guide" > "$s/SKILL.md"
+	exec "$HOME/.local/bin/agy" --add-dir "$WEI_HOME/skill" "$@" ;;
+pi)
+	if ! command -v pi > /dev/null; then
+		b="$WEI_HOME/npm/pi/bin/pi"
+		[ -e "$b" ] || npm_agent pi @earendil-works/pi-coding-agent
+		set -- "$b" "$@"
+	else set -- "$(command -v pi)" "$@"; fi
+	p="$1"; shift
+	# Through node: its first line names /usr/bin/env, which Android doesn't have.
+	exec node "$(realpath "$p")" --append-system-prompt "$guide" "$@" ;;
+codex)
+	find_codex() { find "$WEI_HOME/npm/codex" -path '*linux-musl/bin/codex' -type f 2> /dev/null | head -1; }
+	c="$(find_codex)"
+	if [ -z "$c" ]; then
+		# npm would leave out the program itself: Node calls this system android, and Codex is published for linux.
+		npm_agent codex @openai/codex --os=linux --cpu=arm64
+		c="$(find_codex)"
+	fi
+	[ -n "$c" ] || die "Codex's program is missing after its installation."
+	command -v proot > /dev/null || packages proot || die "Termux could not install proot."
+	# Its sandbox needs what Android doesn't let programs do, so no command runs in it. The sandbox stays on nevertheless:
+	# then Codex has to ask the user before it runs one without.
+	guide="$guide
+
+This phone can't run Codex's sandbox: a command in it fails with \"error building bubblewrap command\". So request escalated permissions for every command from the start, \`wei\` included, with a short justification; for harmless ones, propose a prefix rule the user can allow for good."
+	# As a TOML string: JSON's quoting is TOML's too.
+	q="$(node -p 'JSON.stringify(process.argv[1])' "$guide")"
+	set -- -c "developer_instructions=$q" "$@"
+	# And it asks the user: by default it turns such requests down itself, unseen. The user's own settings win.
+	for o in 'approval_policy="on-request"' 'approvals_reviewer="user"'; do
+		grep -qsE "^[[:space:]]*${o%%=*}[[:space:]]*=" "${CODEX_HOME:-$HOME/.codex}/config.toml" || set -- -c "$o" "$@"
+	done
+	export SSL_CERT_FILE="${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}"
+	# It looks names up as Linux does, through /etc/resolv.conf, which Android doesn't have; proot shows it Termux's.
+	exec proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" "$c" "$@" ;;
+esac
+# Claude Code (and a shell beside it): Ubuntu. It is built for Linux, Android ends it for the system calls it uses, and it
+# may not be modified; Ubuntu's proot handles those calls.
+if ! command -v proot-distro > /dev/null; then
+	packages proot-distro || die "Termux could not install proot-distro."
+fi
+if ! proot-distro login ubuntu -- true > /dev/null 2>&1; then
+	say "Installing Ubuntu in Termux (once, a few minutes)…"
+	proot-distro install ubuntu || die "Ubuntu could not be installed. If Docker Hub is blocked on your network, set up DeepSeek Harness in WeiAssist → Settings first: it gets Ubuntu from a mirror."
+fi
+# See dsh-host/termux/setup-proot.sh: some networks refuse IPv6 lookups, and glibc then fails the whole lookup.
+exec proot-distro login ubuntu --work-dir "$PWD" -- env WEI_INSIDE=1 WEI_HOME="$WEI_HOME" WEI_PANE="$WEI_PANE" \
+	TERM="$TERM" COLORTERM=truecolor LANG=C.UTF-8 \
+	bash -c 'grep -q no-aaaa /etc/resolv.conf 2> /dev/null || echo "options no-aaaa" >> /etc/resolv.conf; exec bash "$0" "$@"' "$WEI_HOME/agent.sh" "$kind" "$@"

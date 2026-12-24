@@ -13,7 +13,7 @@ import (
 )
 
 // apiRevision goes up when a request or answer changes. The app and wei are updated separately.
-const apiRevision = 1
+const apiRevision = 2
 
 // Request is the first line of every connection, as JSON. Over TCP it carries the token.
 type Request struct {
@@ -27,34 +27,71 @@ type Request struct {
 	Cols   int      `json:"cols,omitempty"`
 	Rows   int      `json:"rows,omitempty"`
 	Status *Status  `json:"status,omitempty"`
+
+	From      string   `json:"from,omitempty"` // the pane that asks for this; empty: the user
+	Text      string   `json:"text,omitempty"`
+	Workspace string   `json:"workspace,omitempty"`
+	Tab       string   `json:"tab,omitempty"`   // open beside the panes of this tab
+	Lines     int      `json:"lines,omitempty"` // to read
+	Wait      int      `json:"wait,omitempty"`  // seconds
+	Until     []string `json:"until,omitempty"` // states to wait for
+	Resume    []string `json:"resume,omitempty"`
 }
 
-// Pane is one terminal. ID never changes.
+// Workspace is a project: a folder and the panes that work in it.
+type Workspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Dir  string `json:"dir"`
+}
+
+// Pane is one terminal. ID never changes. Panes with the same Tab are shown together.
 type Pane struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	Dir     string   `json:"dir"`
-	Cmd     []string `json:"cmd,omitempty"`
-	Created int64    `json:"created"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Type      string   `json:"type"`
+	Dir       string   `json:"dir"`
+	Workspace string   `json:"workspace"`
+	Tab       string   `json:"tab"`
+	Parent    string   `json:"parent,omitempty"` // the pane whose agent started it
+	Cmd       []string `json:"cmd,omitempty"`
+	Resume    []string `json:"resume,omitempty"` // arguments that continue its conversation
+	Created   int64    `json:"created"`
+	// The phone or Termux ended it, not the user: it can be started again where it was.
+	Stopped bool `json:"stopped,omitempty"`
+	Exited  bool `json:"exited"` // its program failed; the window still shows what it printed
+	Code    int  `json:"code"`
 
 	// Live, not saved.
 	Status
 	Since  int64 `json:"since,omitempty"` // when State began
 	Seen   bool  `json:"seen"`            // the user has had the pane open since then
-	Exited bool  `json:"exited"`
-	Code   int   `json:"code"`
+	Queued int   `json:"queued"`          // messages that wait for it
+	Typing bool  `json:"typing"`          // …because the user has typed something and not sent it
+
+	draft      int  // about how many characters the user has typed and not sent
+	forAgent   bool // what it works on came from another agent: its end is no news for the user
+	delivering bool
+	asked      *Message // the question it was last given
+	turns      int      // state changes
 }
+
+func (p *Pane) gone() bool { return p.Exited || p.Stopped }
 
 // Answer is the server's line: to every request, and one more per change for op "events".
 type Answer struct {
-	Error    string `json:"error,omitempty"`
-	Revision int    `json:"revision,omitempty"`
-	Version  string `json:"version,omitempty"`
-	Port     int    `json:"port,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Pane     string `json:"pane,omitempty"`
-	Panes    []Pane `json:"panes"`
+	Error      string          `json:"error,omitempty"`
+	Revision   int             `json:"revision,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Port       int             `json:"port,omitempty"`
+	Token      string          `json:"token,omitempty"`
+	Pane       string          `json:"pane,omitempty"`
+	Workspace  string          `json:"workspace,omitempty"`
+	Text       string          `json:"text,omitempty"`
+	Workspaces []Workspace     `json:"workspaces,omitempty"`
+	Panes      []Pane          `json:"panes"`
+	Messages   []Message       `json:"messages,omitempty"`
+	Agents     map[string]bool `json:"agents,omitempty"` // the kinds there are, and whether each is installed
 }
 
 // After op "attach" is answered, both sides send frames: a type byte, the length (4 bytes, big endian), the payload.
@@ -117,7 +154,7 @@ func call(r Request) (Answer, error) {
 		return a, errors.New("wei is not running (start it with: wei start)")
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(20 * time.Second))
+	c.SetDeadline(time.Now().Add(time.Duration(20+r.Wait) * time.Second))
 	if err := send(c, r); err != nil {
 		return a, err
 	}

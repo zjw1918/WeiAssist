@@ -27,7 +27,8 @@ func run(pane string, args []string) int {
 		return 127
 	}
 	cmd := exec.Command(path, args[1:]...)
-	cmd.Env = append(cleanEnv(), "WEI_PANE="+pane)
+	token := randomHex(16)
+	cmd.Env = append(cleanEnv(), "WEI_PANE="+pane, "WEI_HOME="+home(), "OSC7577_TOKEN="+token)
 	f, err := pty.Start(cmd)
 	if err != nil {
 		fmt.Printf("%s can't be started: %v\r\n", args[0], err)
@@ -66,7 +67,9 @@ func run(pane string, args []string) int {
 				if osc == statusQuery {
 					_, _ = io.WriteString(f, statusReply)
 				} else if st, ok := parseStatus(osc); ok {
-					rep.set(st)
+					rep.set(st, nil)
+				} else if argv, ok := parseResume(osc, token); ok {
+					rep.set(rep.now(), argv)
 				}
 			})
 		}
@@ -127,7 +130,7 @@ func signalSession(leader int, sig syscall.Signal) {
 // that carries a session's mark, and these must live on.
 func cleanEnv() (env []string) {
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "TMUX") && !strings.HasPrefix(kv, "WEIASSIST_") && !strings.HasPrefix(kv, "WEI_PANE=") {
+		if !strings.HasPrefix(kv, "TMUX") && !strings.HasPrefix(kv, "WEIASSIST_") && !strings.HasPrefix(kv, "WEI_PANE=") && !strings.HasPrefix(kv, "OSC7577_") {
 			env = append(env, kv)
 		}
 	}
@@ -137,9 +140,10 @@ func cleanEnv() (env []string) {
 // reporter keeps a connection to the server and sends the agent's status. When the server is replaced, it connects to
 // the new one and says the current status again.
 type reporter struct {
-	mu   sync.Mutex
-	cur  Status
-	wake chan struct{}
+	mu     sync.Mutex
+	cur    Status
+	resume []string
+	wake   chan struct{}
 }
 
 func newReporter(pane string) *reporter {
@@ -153,9 +157,15 @@ func newReporter(pane string) *reporter {
 	return r
 }
 
-func (r *reporter) set(s Status) {
+func (r *reporter) now() Status { r.mu.Lock(); defer r.mu.Unlock(); return r.cur }
+
+// set is the agent's new status, and, unless nil, the arguments that continue its conversation.
+func (r *reporter) set(s Status, resume []string) {
 	r.mu.Lock()
 	r.cur = s
+	if resume != nil {
+		r.resume = resume
+	}
 	r.mu.Unlock()
 	select {
 	case r.wake <- struct{}{}:
@@ -173,9 +183,9 @@ func (r *reporter) session(pane string) {
 	go func() { _, _ = io.Copy(io.Discard, c); close(gone) }()
 	for {
 		r.mu.Lock()
-		s := r.cur
+		s, resume := r.cur, r.resume
 		r.mu.Unlock()
-		if send(c, Request{Op: "report", Pane: pane, Status: &s}) != nil {
+		if send(c, Request{Op: "report", Pane: pane, Status: &s, Resume: resume}) != nil {
 			return
 		}
 		select {

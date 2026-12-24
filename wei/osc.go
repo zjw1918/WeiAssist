@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -105,6 +108,38 @@ func parseStatus(osc string) (st Status, ok bool) {
 		st.Kind = ""
 	}
 	return
+}
+
+// parseResume reads how to continue the program (OSC 7577, https://www.superlogical.com/rex/docs/build/program-resume): the
+// arguments after its name. Only what the program itself said counts: it is signed with the token it was started with, so
+// a file that contains such a sequence can't choose what is run later. An empty list: there is nothing to continue.
+func parseResume(osc, token string) (args []string, ok bool) {
+	rest, is := strings.CutPrefix(osc, "7577;")
+	i := strings.LastIndex(rest, ":mac=")
+	if !is || i < 0 {
+		return
+	}
+	body, mac := rest[:i], rest[i+5:]
+	want := sha256.Sum256([]byte(body + ":" + token))
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(want[:])), []byte(mac)) != 1 {
+		return
+	}
+	args = []string{}
+	for _, f := range strings.Split(body, ":") {
+		k, v, _ := strings.Cut(f, "=")
+		if k != "argv" {
+			continue
+		}
+		for _, a := range strings.Split(v, ",") {
+			b, err := base64.StdEncoding.DecodeString(a)
+			if err != nil {
+				return nil, false
+			}
+			args = append(args, string(b))
+		}
+		args = args[1:] // its name; wei knows how to start it
+	}
+	return args, true
 }
 
 // plain makes an agent's text safe to show: one line, no control characters, not too long.
