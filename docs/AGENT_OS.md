@@ -273,7 +273,7 @@ the checks to keep right, and fills a coding agent's context with screens. It st
 | Risk | Plan |
 |---|---|
 | Android 12+ ends background child processes beyond 32 on the phone | Count them in phase 0. Offer the developer setting, or set it through the shell helper where the phone allows it |
-| ColorOS ends processes without a parent when an app is opened with under 2.2 GB of memory free (`MemoryGuardAction: kill orphan process` in the log; seen with a big game open) | `wei keep` is their parent. Antigravity as the engine and the AI gateway have a task of their own for their tmux. DeepSeek Harness and the sessions' own tmux jobs don't yet |
+| ColorOS ends processes without a parent when an app is opened with under 2.2 GB of memory free (`MemoryGuardAction: kill orphan process` in the log; seen with a big game open) | `wei keep` is their parent. The other engines in Termux, the AI gateway and the sessions' tmux jobs each have a task of their own for their tmux (`Termux.begin`). What a command leaves running with `&` or `nohup` is still ended |
 | HyperOS freezes Termux | A running Termux task and "No restrictions" for battery, as for dsh |
 | Memory: several agents, plus proot | Finished agents sleep (above); one that Android ended can be started again |
 | proot is slower | Measure start and typing delay in phase 0 |

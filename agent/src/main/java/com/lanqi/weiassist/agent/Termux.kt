@@ -68,7 +68,7 @@ class Termux(context: Context) {
      */
     suspend fun launchDsh(env: Map<String, String>): String? {
         setupProblem()?.let { return it }
-        val script = """
+        val script = HELD_TMUX + """
             d="${'$'}{HOME}/.weiassist-dsh"
             # dsh runs in Ubuntu (proot-distro, see dsh-host/termux/setup-proot.sh): there Node is linux-arm64, which dsh's
             # native modules support (Termux's own Node is "android"). Ubuntu sees this home as /root.
@@ -77,20 +77,22 @@ class Termux(context: Context) {
             # dsh's own bash and file tools run unconfined (danger-full-access; the user chose this): its sandbox backends
             # (bubblewrap, Landlock) can't work in proot on Android, and dsh refuses to run them otherwise. That is the
             # power the app's Termux bash has too; the app's before_tool still gates every call.
-            # An earlier dsh survives its tmux session (proot and node are reparented): end its node, whose command
-            # line is exactly this (proot exits with it).
-            $STOP_DSH
+            # holdTmux ends an earlier dsh, which survives its tmux session (proot and node are reparented).
+            held_tmux "${'$'}{1}"; shift
             # NODE_COMPILE_CACHE: Node keeps the modules it compiled there (the bridge saves them once dsh is up), so
             # later boots skip most of that work. Node checks each entry against its file and Node's version.
             tmux new-session -d -s dsh proot-distro login ubuntu --termux-home -- env DSH_HOME=/root/.weiassist-dsh/linux/home WEIASSIST_SESSIONS_DIR=/root/sessions DSH_PERMISSION_MODE=danger-full-access NODE_COMPILE_CACHE=/root/.weiassist-dsh/linux/compile-cache "${'$'}@" sh -c 'cd /root/.weiassist-dsh/linux/run && exec node ./node_modules/.bin/dsh --profile weiassist > /root/.weiassist-dsh/dsh.log 2>&1'
+            tmux set-option -s exit-empty on 2> /dev/null # the server ends with dsh
             # A dsh that dies at once (a missing package, a native module): say why instead of letting the app wait.
             sleep 6
             tmux has-session -t dsh 2> /dev/null || { echo "DeepSeek Harness stopped at once:"; tail -15 "${'$'}{d}/dsh.log"; exit 4; }
         """.trimIndent()
-        // $0 = what to say when dsh isn't set up; then the environment.
-        val args = arrayOf("-c", script, DshSetup.NOT_SET_UP) + env.map { (k, v) -> "$k=$v" }
+        // $0 = what to say when dsh isn't set up, $1 = this launch; then the environment.
+        val nonce = System.nanoTime().toString()
+        val args = arrayOf("-c", script, DshSetup.NOT_SET_UP, nonce) + env.map { (k, v) -> "$k=$v" }
         // First: it keeps Termux in the foreground during the boot, and replaces a watcher left by an earlier app.
         watchForAppEnd()
+        begin(arrayOf("-c", holdTmux(STOP_DSH), "bash", ".weiassist-dsh", nonce), "dsh")
         val r = execute(args, 30) ?: return NO_ANSWER
         if (r.getInt("err", RESULT_OK) != RESULT_OK) return "Termux could not start DeepSeek Harness: ${r.getString("errmsg").orEmpty()}"
         val code = r.getInt("exitCode", -1)
@@ -106,16 +108,11 @@ class Termux(context: Context) {
      */
     suspend fun launchAgy(port: Int, secret: String): String? {
         setupProblem()?.let { return it }
-        val script = """
+        val script = HELD_TMUX + """
             d="${'$'}{HOME}/.weiassist-agy"; mkdir -p "${'$'}{d}/.tmux"
             [ -x "${'$'}{HOME}/.local/bin/agy" ] && command -v tmux > /dev/null || { echo "${'$'}{1}"; exit 3; }
             export TMUX_TMPDIR="${'$'}{d}/.tmux"
-            # AGY_TMUX's server, or after 3 s one that tmux starts itself.
-            for i in ${'$'}(seq 30); do
-              read -r n p 2> /dev/null < "${'$'}{d}/tmux.pid" && [ "${'$'}{n}" = "${'$'}{4}" ] && [ "${'$'}(tmux display-message -p '#{pid}' 2> /dev/null)" = "${'$'}{p}" ] && break
-              sleep 0.1
-            done
-            $STOP_AGY
+            held_tmux "${'$'}{4}"
             # exec: agy keeps the shell's pid, which is how STOP_AGY finds it (and no other agy the user runs).
             # fd 4 stays on the terminal: with none left open on it, tmux takes the window for ended and hangs agy up.
             tmux new-session -d -s agy bash -c '
@@ -135,7 +132,7 @@ class Termux(context: Context) {
         """.trimIndent()
         watchForAppEnd()
         val nonce = System.nanoTime().toString()
-        begin(arrayOf("-c", AGY_TMUX, "bash", nonce), "agy")
+        begin(arrayOf("-c", holdTmux(STOP_AGY), "bash", ".weiassist-agy", nonce), "agy")
         val r = execute(arrayOf("-c", script, "bash", AgySetup.NOT_SET_UP, port.toString(), secret, nonce), 30) ?: return NO_ANSWER
         if (r.getInt("err", RESULT_OK) != RESULT_OK) return "Termux could not start Antigravity: ${r.getString("errmsg").orEmpty()}"
         val code = r.getInt("exitCode", -1)
@@ -168,7 +165,7 @@ class Termux(context: Context) {
         setupProblem()?.let { return it }
         markUsed(session, true)
         watchForAppEnd()
-        // $1 = the command, $2 = session folder, $3 = call id, $4 = timeout. The command is an argument,
+        // $1 = the command, $2 = session folder, $3 = call id, $4 = timeout, $5 = TMUX_SHIM. The command is an argument,
         // never spliced into the script, so it needs no quoting. timeout runs in the background so the
         // pidfile holds its pid: Stop (tool_cancel) sends it TERM, and timeout passes that on to the whole job.
         val script = PRELUDE + """
@@ -177,6 +174,10 @@ class Termux(context: Context) {
             # Everything the command starts carries the session's mark, also what it leaves running (cmd &, nohup):
             # the app finds those (sessionJobs) and ends them with the session (cleanUp, STOP_ALL).
             export WEIASSIST_SESSION="${'$'}{2}"
+            # `tmux` is TMUX_SHIM, for what the command leaves running to have a parent.
+            b="${'$'}{HOME}/sessions/.bin"; mkdir -p "${'$'}{b}" && [ "${'$'}(cat "${'$'}{b}/tmux" 2> /dev/null)" = "${'$'}{5}" ] ||
+              { printf '%s\n' "${'$'}{5}" > "${'$'}{b}/tmux.${'$'}${'$'}" && chmod 700 "${'$'}{b}/tmux.${'$'}${'$'}" && mv -f "${'$'}{b}/tmux.${'$'}${'$'}" "${'$'}{b}/tmux"; }
+            export PATH="${'$'}{b}:${'$'}{PATH}"
             p="${'$'}{d}/.bash-${'$'}{3}.pid"
             o="${'$'}{d}/.bash-${'$'}{3}.out"; e="${'$'}{d}/.bash-${'$'}{3}.err"
             timeout -k 5 "${'$'}{4}" bash -c "${'$'}{1}" < /dev/null > "${'$'}{o}" 2> "${'$'}{e}" & echo ${'$'}! > "${'$'}{p}"
@@ -193,7 +194,7 @@ class Termux(context: Context) {
         val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "weiassist:bash")
         awake.acquire((timeoutSec + 30) * 1000L)
         val r = try {
-            execute(arrayOf("-c", script, "bash", command, safe(session), safe(call), timeoutSec.toString()), timeoutSec + 30L)
+            execute(arrayOf("-c", script, "bash", command, safe(session), safe(call), timeoutSec.toString(), TMUX_SHIM), timeoutSec + 30L)
         } finally {
             if (awake.isHeld) awake.release()
         } ?: return "No answer from Termux after ${timeoutSec + 30}s. Termux may be stopped by the system's battery saver: " +
@@ -757,17 +758,55 @@ class Termux(context: Context) {
         /** Ends the agy this app started (its pid, if that still is an `agy acp`). */
         private const val STOP_AGY = """p="${'$'}(cat "${'$'}{HOME}/.weiassist-agy/agy.pid" 2> /dev/null)"; [ -n "${'$'}{p}" ] && tr '\0' ' ' < "/proc/${'$'}{p}/cmdline" 2> /dev/null | grep -q '/agy acp ' && kill "${'$'}{p}" 2> /dev/null; rm -f "${'$'}{HOME}/.weiassist-agy/agy.pid""""
 
-        /** agy's tmux server, in place of an earlier one, as the task itself (see [begin]). $1 = the launch it is for. */
-        private val AGY_TMUX = """
-            d="${'$'}{HOME}/.weiassist-agy"
-            [ -x "${'$'}{HOME}/.local/bin/agy" ] && command -v tmux > /dev/null || exit 0
+        /**
+         * The tmux server of the core in ~/$1, as the task itself (see [begin]): the core before it is ended with [stop], and
+         * its server too. $2 = the launch it is for, which waits for it with held_tmux.
+         */
+        internal fun holdTmux(stop: String) = """
+            d="${'$'}{HOME}/${'$'}{1}"; command -v tmux > /dev/null || exit 0
             mkdir -p "${'$'}{d}/.tmux"; export TMUX_TMPDIR="${'$'}{d}/.tmux"
-            $STOP_AGY
+            $stop
             tmux kill-server 2> /dev/null
-            for i in ${'$'}(seq 20); do tmux list-sessions 2>&1 | grep -q "no server\|error connecting" && break; sleep 0.1; done
-            echo "${'$'}{1} ${'$'}${'$'}" > "${'$'}{d}/tmux.pid"
+            for i in ${'$'}(seq 20); do tmux show-options -s exit-empty > /dev/null 2>&1 || break; sleep 0.1; done
+            echo "${'$'}{2} ${'$'}${'$'}" > "${'$'}{d}/tmux.pid"
             exec tmux -D > /dev/null 2>&1
         """.trimIndent()
+
+        /**
+         * `tmux` in the sessions' commands: when a new session needs a server, it has Termux start one as a task of its own
+         * (see [begin]), with the command's environment, which the jobs in it inherit as from tmux's own. Then the real tmux.
+         */
+        internal val TMUX_SHIM = """
+            #!/data/data/com.termux/files/usr/bin/bash
+            # Written by WeiAssist: tmux, with a server that ColorOS doesn't end for having no parent.
+            PATH="${'$'}{PATH#"${'$'}{HOME}/sessions/.bin:"}"
+            if [ "${'$'}{1}" = --held ]; then # the task: $2 = the environment
+              while IFS= read -r -d "" kv; do export "${'$'}{kv}" 2> /dev/null; done < "${'$'}{2}"; rm -f "${'$'}{2}"
+              exec tmux -D > /dev/null 2>&1
+            fi
+            case "${'$'}{1}" in new | new-session) ;; *) exec tmux "${'$'}@" ;; esac
+            [ -n "${'$'}{TMUX_TMPDIR}" ] && [ -z "${'$'}{TMUX}" ] && ! tmux show-options -s exit-empty > /dev/null 2>&1 || exec tmux "${'$'}@"
+            e="${'$'}{TMUX_TMPDIR}/env.${'$'}${'$'}"; (umask 077; env -0 > "${'$'}{e}")
+            am startservice --user 0 -n com.termux/.app.RunCommandService -a com.termux.RUN_COMMAND \
+              --es com.termux.RUN_COMMAND_PATH "${'$'}{BASH}" --ez com.termux.RUN_COMMAND_BACKGROUND true --es com.termux.RUN_COMMAND_COMMAND_LABEL jobs \
+              --esa com.termux.RUN_COMMAND_ARGUMENTS "${'$'}{HOME}/sessions/.bin/tmux,--held,${'$'}{e}" > /dev/null 2>&1
+            for i in ${'$'}(seq 30); do tmux show-options -s exit-empty > /dev/null 2>&1 && break; sleep 0.1; done
+            rm -f "${'$'}{e}" # read by now, or Termux did not answer
+            tmux "${'$'}@"; c=${'$'}?
+            tmux set-option -s exit-empty on 2> /dev/null # the server ends with its last job
+            exit "${'$'}{c}"
+        """.trimIndent()
+
+        /** Shell function: wait until [holdTmux]'s server for launch $1 is up (d and TMUX_TMPDIR are set). After 3 s tmux starts one itself. */
+        internal val HELD_TMUX = """
+            held_tmux() {
+              for i in ${'$'}(seq 30); do
+                read -r n p 2> /dev/null < "${'$'}{d}/tmux.pid" && [ "${'$'}{n}" = "${'$'}{1}" ] && [ "${'$'}(tmux display-message -p '#{pid}' 2> /dev/null)" = "${'$'}{p}" ] && return
+                sleep 0.1
+              done
+            }
+
+        """.trimIndent() + "\n"
 
         /** Ends every session's tmux jobs and running commands. */
         private val STOP_ALL get() = PRELUDE + """
