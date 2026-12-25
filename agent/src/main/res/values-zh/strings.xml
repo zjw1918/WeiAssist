@@ -15,6 +15,7 @@
     <string name="err_quota">API 账户余额不足：API 和 ChatGPT 订阅分开计费，请到 platform.openai.com 充值。</string>
     <string name="err_balance">%1$s 账户余额不足，请到它的 API 平台充值后再试。</string>
     <string name="err_key">密钥无效或已过期，请退出后重新登录。</string>
+    <string name="err_no_provider">还没有连接 AI 服务商。请在手机上打开小维助手，在“AI 服务”里连接一个。</string>
     <string name="gateway_not_serving">AI 网关没有开启。请先在“设置 → AI 网关”中开启它。</string>
     <string name="gateway_no_models">网关还没有可用的模型。请先在它的控制台登录一个服务商。</string>
     <string name="err_gateway_unreachable">AI 网关没有响应：请在“设置 → AI 网关”中开启它，或在“AI 服务”页改用 WeiAssist 自己的服务商。</string>

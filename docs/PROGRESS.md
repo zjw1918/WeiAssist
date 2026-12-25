@@ -228,6 +228,8 @@ and risky taps approved from the chat; tried with a real bot on the realme.
   covered by `host.test.mjs` with faked servers, not with real accounts.
   Agents get the session id as `sessionId`, which OpenCode needs (`x-opencode-session`) and OpenAI uses for prompt
   caching.
+- **Skip for now** on the welcome screen opens the app without a provider (`AgentState.skipped`). Starting a task then brings the
+  welcome screen back and keeps the text; Antigravity's sessions and the workspaces need none.
 - **Connecting a provider** (`ui/ConnectPicker.kt`, on the welcome screen and in the AI providers tab) asks as Pi's
   `/login` does: account or API key, then the provider; Pi asks the rest (Codex: browser or code). The tab lists only connected ones.
 - **Generic sign-in screens:** the picker and the key page come from Pi's provider name and auth methods, plus an

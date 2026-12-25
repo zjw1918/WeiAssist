@@ -131,6 +131,7 @@ class AgentController(context: Context) {
             modelId = prefs.getString("modelId", null) ?: "",
             thinkingLevel = prefs.getString("thinkingLevel", null) ?: "medium",
             source = ProviderSource.of(prefs.getString("providerSource", null)),
+            skipped = prefs.getBoolean(KEY_SKIPPED, false),
         ),
     )
     val state: StateFlow<AgentState> = _state.asStateFlow()
@@ -555,6 +556,7 @@ class AgentController(context: Context) {
         val (next, effect) = AgentReducer.reduce(before, m)
         _state.value = next
         if (next.providerId != before.providerId || next.modelId != before.modelId || next.thinkingLevel != before.thinkingLevel || next.source != before.source) persistModel()
+        if (next.skipped != before.skipped) prefs.edit().putBoolean(KEY_SKIPPED, next.skipped).apply()
         when (effect) {
             is Effect.OpenBrowser -> _openInBrowser.tryEmit(effect.url)
             Effect.SignedIn -> scope.launch {
@@ -574,6 +576,26 @@ class AgentController(context: Context) {
             it.copy(screen = Screen.SigningIn(provider, method, back), signIn = SignInState())
         }
         scope.launch { accounts.login(provider, method.type) }
+    }
+
+    /** Past the welcome screen without a provider, for good. */
+    fun skipWelcome() = welcome(skip = true)
+
+    /**
+     * Whether [core] can answer: it has a provider, or brings its own account (agy). If not, the welcome screen comes
+     * up to connect one, instead of a session that can only fail.
+     */
+    fun readyOrWelcome(core: String = cores.defaultId): Boolean {
+        if (canAnswer(core)) return true
+        welcome(skip = false)
+        return false
+    }
+
+    private fun canAnswer(core: String) = core == com.lanqi.weiassist.agy.AgyEngine.ID || mockBaseUrl != null || _state.value.hasProvider
+
+    private fun welcome(skip: Boolean) {
+        _state.update { AgentReducer.skipWelcome(it, skip) }
+        prefs.edit().putBoolean(KEY_SKIPPED, skip).apply()
     }
 
     fun submitPrompt(value: String) {
@@ -921,6 +943,8 @@ class AgentController(context: Context) {
     private fun friendly(core: String, msg: String): String = when {
         // agy has its own account and models: advice about the app's providers would be wrong.
         core == com.lanqi.weiassist.agy.AgyEngine.ID -> msg
+        // From Telegram or a schedule: no screen of ours to connect one on.
+        !canAnswer(core) -> appContext.getString(R.string.err_no_provider)
         _state.value.source == ProviderSource.Gateway && GatewayLink.unreachable(msg) ->
             appContext.getString(R.string.err_gateway_unreachable) + "\n" + msg
         // Any other provider that didn't answer: which one, and where (a server on the network may be off or asleep).
@@ -947,6 +971,7 @@ class AgentController(context: Context) {
     private companion object {
         /** The engine new sessions used before Antigravity was chosen, to go back to. */
         const val KEY_CORE_BEFORE_AGY = "core.beforeAgy"
+        private const val KEY_SKIPPED = "welcomeSkipped"
         const val COLLECT_EVERY_MS = 15_000L
         /** How often tmux jobs are looked at while there are some (one Termux call per session that has them). */
         const val JOBS_WATCH_MS = 15_000L

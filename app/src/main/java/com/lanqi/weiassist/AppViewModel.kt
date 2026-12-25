@@ -283,6 +283,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun submitPrompt(value: String) = withAgent { submitPrompt(value) }
     fun reopenBrowser() = withAgent { reopenBrowser() }
     fun cancelSignIn() = withAgent { cancelSignIn() }
+    fun skipWelcome() = withAgent { skipWelcome() }
     fun signOut() = withAgent { signOut() }
     fun selectModel(id: String) = withAgent { selectModel(id) }
     val customProviders: StateFlow<List<com.lanqi.weiassist.agent.CustomProvider>> = controller
@@ -316,6 +317,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val text = input.trim()
         val files = inputAttachments.toList()
         if (text.isEmpty() && files.isEmpty()) return
+        if (!c.readyOrWelcome()) return // the text stays in the box for after
         // "input": earlier builds kept the last task here, to fill the box with it again.
         prefs.edit().putBoolean("phoneMode", phoneMode).remove("input").apply()
         input = ""
@@ -355,6 +357,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             reply = ""
             return
         }
+        if (sessions.value.firstOrNull { it.id == id }?.let { c.readyOrWelcome(it.core) } == false) return
         viewModelScope.launch {
             if (c.sessions.send(id, text, files)) {
                 reply = ""
@@ -390,6 +393,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun askSupervisor(text: String = supervisorInput) {
         val c = controller.value ?: return
         val t = text.trim().ifEmpty { return }
+        if (!(sessions.value.firstOrNull { it.supervisor }?.let { c.readyOrWelcome(it.core) } ?: c.readyOrWelcome())) return
         viewModelScope.launch { if (c.command(t) != null) supervisorInput = "" }
     }
 

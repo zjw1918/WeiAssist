@@ -80,6 +80,17 @@ class AgentReducerTest {
         assertTrue(s.provider!!.methods.first().subscription)
     }
 
+    @Test fun `who skips the welcome screen stays past it until something needs a provider`() {
+        val s = AgentReducer.skipWelcome(reduce(base, status(null)).state, true)
+        assertEquals(Screen.Connected, s.screen)
+        assertEquals(false, s.hasProvider)
+        assertEquals(Screen.Connected, reduce(s, status(null)).state.screen) // Pi reports again, or the app starts again
+        assertEquals(Screen.Welcome, AgentReducer.skipWelcome(s, false).screen)
+        val signedIn = reduce(reduce(s, msg("login_done", "provider" to "openai")).state, status("api_key", model("gpt-6.1-sol", "low"))).state
+        assertTrue(signedIn.hasProvider)
+        assertEquals(Screen.Welcome, reduce(signedIn, status(null)).state.screen) // signed out later: as without skipping
+    }
+
     @Test fun `signed-in status goes to the connected screen`() {
         assertEquals(Screen.Connected, reduce(base, status("oauth", model("gpt-6.1-sol", "low", "medium"))).state.screen)
     }

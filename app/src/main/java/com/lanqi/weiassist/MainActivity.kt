@@ -18,6 +18,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,7 +161,10 @@ fun MainActivity.App(vm: AppViewModel = viewModel()) {
     Scaffold(
         // Every sign-in page: API keys and sign-in links are often handed over as QR codes.
         topBar = {
-            if (s.screen != Screen.Starting) Row(Modifier.fillMaxWidth().statusBarsPadding(), horizontalArrangement = Arrangement.End) { ScanQrButton() }
+            if (s.screen != Screen.Starting) Row(Modifier.fillMaxWidth().statusBarsPadding(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (s.screen == Screen.Welcome && !welcomeCustom) TextButton(onClick = { vm.skipWelcome() }) { Text(stringResource(R.string.welcome_skip)) }
+                ScanQrButton()
+            }
         },
     ) { inner ->
         if (s.screen == Screen.Starting) {

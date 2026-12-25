@@ -20,6 +20,7 @@
     <string name="cancel">Cancel</string>
     <string name="welcome_title">Hi, I\'m WeiAssist</string>
     <string name="welcome_body">First, connect me to an AI model. I talk to models through Pi %1$s.</string>
+    <string name="welcome_skip">Skip for now</string>
     <string name="provider_not_connected">Not connected. Tap to add.</string>
     <string name="connect_title">Connect a provider</string>
     <string name="connect_account">Sign in with an account</string>

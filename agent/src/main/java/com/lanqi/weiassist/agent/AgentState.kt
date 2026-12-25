@@ -59,9 +59,13 @@ data class AgentState(
     val source: ProviderSource = ProviderSource.WeiAssist,
     /** The gateway as Pi has it (its models), once WeiAssist has listed them; null before. */
     val gateway: ProviderInfo? = null,
+    /** The user went past the welcome screen without connecting a provider: the app opens without one (workspaces need none). */
+    val skipped: Boolean = false,
 ) {
     val provider: ProviderInfo? get() =
         if (source == ProviderSource.Gateway) gateway else providers.firstOrNull { it.id == providerId }
+    /** There is a provider to send messages to. */
+    val hasProvider: Boolean get() = source == ProviderSource.Gateway || provider?.credential != null
     val model: ModelInfo? get() = provider?.models?.firstOrNull { it.id == modelId }
     val signingInWithBrowser: Boolean get() = (screen as? Screen.SigningIn)?.method?.type == "oauth"
 }

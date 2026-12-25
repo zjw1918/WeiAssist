@@ -103,7 +103,7 @@ object AgentReducer {
         "login_done" -> {
             // The provider just connected is the one new messages use (WeiAssist's own: signing in there chose it).
             val id = m.optString("provider").ifEmpty { s.providerId }
-            Result(pickModel(s.copy(providerId = id, source = ProviderSource.WeiAssist, screen = Screen.Connected, signIn = SignInState())), Effect.SignedIn)
+            Result(pickModel(s.copy(providerId = id, source = ProviderSource.WeiAssist, screen = Screen.Connected, signIn = SignInState(), skipped = false)), Effect.SignedIn)
         }
         "login_failed" -> {
             val msg = m.optString("message")
@@ -124,7 +124,7 @@ object AgentReducer {
     /**
      * The provider in use, the screen and the model, from the providers there are now. Gateway: the gateway, whose
      * sign-ins are its own app's (no Welcome). WeiAssist: keep the chosen provider while it is signed in; else move to
-     * one that is (e.g. after signing out of it), or Welcome when none is.
+     * one that is (e.g. after signing out of it), or Welcome when none is, unless the user skipped that.
      */
     private fun settle(s: AgentState): AgentState {
         if (s.source == ProviderSource.Gateway) {
@@ -135,11 +135,14 @@ object AgentReducer {
             ?: s.providers.firstOrNull { it.credential != null }
         val screen = when {
             s.screen is Screen.SigningIn -> s.screen
-            active != null -> Screen.Connected
+            active != null || s.skipped -> Screen.Connected
             else -> Screen.Welcome
         }
         return pickModel(s.copy(providerId = active?.id ?: s.providerId.takeIf { it != GatewayLink.PROVIDER_ID } ?: DEFAULT_PROVIDER, screen = screen))
     }
+
+    /** Past the welcome screen without a provider ([skip]), or back to it, for what needs one. */
+    fun skipWelcome(s: AgentState, skip: Boolean): AgentState = settle(s.copy(skipped = skip, signIn = SignInState()))
 
     /** Use another of WeiAssist's signed-in providers; [savedModel] is the model last used with it. */
     fun selectProvider(s: AgentState, id: String, savedModel: String?): AgentState {

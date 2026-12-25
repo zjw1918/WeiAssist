@@ -20,6 +20,7 @@
     <string name="cancel">取消</string>
     <string name="welcome_title">你好，我是小维助手</string>
     <string name="welcome_body">先给我接上一个大模型。我用 Pi %1$s 和模型对话。</string>
+    <string name="welcome_skip">暂时跳过</string>
     <string name="provider_not_connected">未连接，点一下添加</string>
     <string name="connect_title">连接服务商</string>
     <string name="connect_account">用账号登录</string>

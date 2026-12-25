@@ -126,8 +126,8 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
                     title = stringResource(R.string.connect_title), icon = R.drawable.ic_add,
                     onClick = { connecting = CONNECT_START }, trailing = { Chevron() },
                 )
-                GroupDivider()
-                GroupRow(
+                if (s.hasProvider) GroupDivider()
+                if (s.hasProvider) GroupRow(
                     title = stringResource(R.string.sign_out_of, provider?.name ?: "…"), icon = R.drawable.ic_logout,
                     description = stringResource(R.string.switch_method_hint), onClick = { confirmSignOut = true },
                 )
@@ -138,6 +138,7 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
             }
             }
 
+            if (!s.hasProvider) return@Column // nothing connected yet: no models to choose from
             val models = provider?.models.orEmpty()
             SectionHeader(modelsTitle(models.size, subscription = provider?.id in setOf("openai", "openai-codex") && provider?.credential == "oauth"))
             Group { ModelPicker(models, selected = s.model, thinkingLevel = s.thinkingLevel, onModel = vm::selectModel, onThinking = vm::selectThinking) }
