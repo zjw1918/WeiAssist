@@ -206,7 +206,9 @@ class AgentAccessibilityService : AccessibilityService() {
         val n = node(id, display)
         var target: AccessibilityNodeInfo? = n
         while (target != null && !target.isClickable) target = target.parent
-        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "tapped [$id]"
+        // Chrome says yes to a click on a page's button and may do nothing (seen in Chrome 158): there, a finger's tap.
+        val inPage = n.isVisibleToUser && generateSequence(n) { it.parent }.any { it.className?.endsWith("WebView") == true }
+        if (!inPage && target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "tapped [$id]"
         // Not clickable through accessibility: tap its centre like a finger would.
         val r = Rect().also(n::getBoundsInScreen)
         if (gesture != null) return if (gesture(r.exactCenterX(), r.exactCenterY())) "tapped [$id] at ${r.centerX()},${r.centerY()}" else "tap on [$id] failed"
