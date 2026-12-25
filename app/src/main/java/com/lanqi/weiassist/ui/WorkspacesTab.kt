@@ -84,7 +84,7 @@ fun WorkspacesTab(vm: AppViewModel) {
     val scope = rememberCoroutineScope()
     val termux = vm.termux
     if (setup && termux != null) {
-        TermuxSetupScreen(termux) { setup = false; vm.workspaces?.wake() }
+        TermuxSetupScreen(termux, workspaces = true) { setup = false; vm.workspaces?.wake() }
         return
     }
     val now = (state as? Workspaces.State.On)?.now
@@ -109,10 +109,12 @@ fun WorkspacesTab(vm: AppViewModel) {
     ) { inner ->
         when (val s = state) {
             is Workspaces.State.Starting -> Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            is Workspaces.State.Problem -> Note(stringResource(R.string.ws_problem), s.text, Modifier.padding(inner)) {
-                Button(onClick = { if (s.needsSetup) setup = true else vm.workspaces?.wake() }) {
-                    Text(stringResource(if (s.needsSetup) R.string.ws_setup_termux else R.string.ws_retry))
-                }
+            // What is missing is said in the setup itself, step by step; the problem's own text is for the log and the model.
+            is Workspaces.State.Problem -> if (s.needsSetup) Note(stringResource(R.string.ws_setup_title), stringResource(R.string.ws_setup_note), Modifier.padding(inner)) {
+                Button(onClick = { setup = true }) { Text(stringResource(R.string.ws_setup_start)) }
+            } else Note(stringResource(R.string.ws_problem), s.text, Modifier.padding(inner)) {
+                Button(onClick = { vm.workspaces?.wake() }) { Text(stringResource(R.string.ws_retry)) }
+                TextButton(onClick = { setup = true }) { Text(stringResource(R.string.ws_setup_check)) }
             }
             is Workspaces.State.On -> if (s.now.workspaces.isEmpty()) Note(stringResource(R.string.ws_empty), stringResource(R.string.ws_empty_hint), Modifier.padding(inner)) {
                 Button(onClick = { adding = "" }) { Text(stringResource(R.string.ws_new)) }
@@ -225,6 +227,20 @@ internal fun NameDialog(old: String, onDismiss: () -> Unit, onSave: (String) -> 
 /** The home folder can't be a workspace: everything is in it, so it is no project, and could never be deleted. */
 private fun isHome(dir: String) = dir.trim().trimEnd('/').let { it.isEmpty() || it == "~" || it == TERMUX_HOME }
 
+/** The folder of a new project the user calls [name]: one of that name in Termux's home; a path stays what it is. Pure, for tests. */
+internal fun projectFolder(name: String): String {
+    val n = name.trim()
+    if (n.startsWith("/") || n.startsWith("~")) return n
+    // No spaces: programs trip over them. No dot in front: hidden folders belong to programs.
+    return "~/" + n.replace(Regex("""[\\/\s:*?"'<>|`&;()$]+"""), "-").trim('-', '.')
+}
+
+/** A name nobody took: my-project, my-project-2… [dirs]: the workspaces' folders. Pure, for tests. */
+internal fun freeProject(dirs: List<String>, base: String = "my-project"): String {
+    val taken = dirs.map { it.trimEnd('/').substringAfterLast('/') }.toSet()
+    return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it !in taken }
+}
+
 internal fun String.short() = replace(TERMUX_HOME, "~")
 
 /** What a kind of pane is called: the agents by their own names. */
@@ -323,7 +339,9 @@ internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, ta
     var type by rememberSaveable { mutableStateOf("claude") }
     var name by rememberSaveable { mutableStateOf("") }
     var where by rememberSaveable { mutableStateOf(workspace.ifEmpty { now.workspaces.lastOrNull()?.id.orEmpty() }) }
-    var dir by rememberSaveable { mutableStateOf("~/") }
+    // Filled in, so that Start is all it takes.
+    var project by rememberSaveable { mutableStateOf(freeProject(now.workspaces.map { it.dir })) }
+    val dir = projectFolder(project)
     var beside by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -338,29 +356,30 @@ internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, ta
             }
             // An agent that isn't there yet installs itself in its terminal, where the user sees it.
             if (now.agents[type] == false) Text(
-                stringResource(when (type) { "claude" -> R.string.ws_installs_ubuntu; "agy" -> R.string.ws_agy_missing; else -> R.string.ws_installs }, kindName(type)),
+                stringResource(when (type) { "claude" -> R.string.ws_installs_ubuntu; else -> R.string.ws_installs }, kindName(type)),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (type == "codex") Text(
                 stringResource(R.string.ws_codex_full_access), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(stringResource(R.string.ws_where), style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (now.workspaces.isNotEmpty()) Text(stringResource(R.string.ws_where), style = MaterialTheme.typography.titleSmall)
+            if (now.workspaces.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 now.workspaces.forEach { w -> FilterChip(selected = where == w.id, onClick = { where = w.id }, label = { Text(w.name) }) }
                 FilterChip(selected = where.isEmpty(), onClick = { where = "" }, label = { Text(stringResource(R.string.ws_other_folder)) })
             }
             if (where.isEmpty()) OutlinedTextField(
-                dir, { dir = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_folder)) }, singleLine = true,
-                supportingText = { Text(stringResource(R.string.ws_folder_hint)) },
+                project, { project = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_project)) }, singleLine = true,
+                supportingText = { Text(if (isHome(dir)) stringResource(R.string.ws_project_needed) else stringResource(R.string.ws_project_hint, dir)) },
             )
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_name)) }, singleLine = true)
+            // The very first one has no need of a name: there is nobody else to tell it from.
+            if (now.workspaces.isNotEmpty()) OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.ws_name)) }, singleLine = true)
             if (tab != null && where == workspace) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.ws_beside), Modifier.weight(1f))
                 SmallSwitch(beside, { beside = it })
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Button(
-                enabled = !busy && !(type == "agy" && now.agents[type] == false) && (where.isNotEmpty() || !isHome(dir)), modifier = Modifier.align(Alignment.End),
+                enabled = !busy && (where.isNotEmpty() || !isHome(dir)), modifier = Modifier.align(Alignment.End),
                 onClick = {
                     busy = true; error = null
                     scope.launch {
@@ -374,16 +393,16 @@ internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, ta
     }
 }
 
-/** Settings → Agent workspaces: off until the user turns it on. */
+/** Settings → Agent workspaces: off until the user turns it on, which leads there ([onOpen]): the rest of the setup is in the tab. */
 @Composable
-fun WorkspacesSection(vm: AppViewModel) {
+fun WorkspacesSection(vm: AppViewModel, onOpen: () -> Unit) {
     val on by vm.workspacesOn.collectAsStateWithLifecycle()
     val w = vm.workspaces ?: return
     val end by w.endWithApp.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var turnOff by rememberSaveable { mutableStateOf(false) }
     val panes = (vm.workspaceState.collectAsStateWithLifecycle().value as? Workspaces.State.On)?.now?.panes.orEmpty()
-    val set = { v: Boolean -> if (!v && panes.isNotEmpty()) turnOff = true else w.setEnabled(v) }
+    val set = { v: Boolean -> if (!v && panes.isNotEmpty()) turnOff = true else { w.setEnabled(v); if (v) onOpen() } }
     Group {
         GroupRow(
             title = stringResource(R.string.ws_enable), description = stringResource(R.string.ws_enable_hint),

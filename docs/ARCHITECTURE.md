@@ -431,6 +431,10 @@ what they mean). Like OpenClaw's and Hermes Agent's gateways, but on the phone a
   in its folder's `inbox/`, and the message says where. The model sends files back with `native_send_file` (in the
   catalog, offered to conversations with Termux): images up to 10 MB as photos, others as documents,
   up to 50 MB. `/screen` sends a picture of the screen the conversation is working on.
+- **Setting Termux up** (`TermuxApp`, `TermuxSteps`): the app downloads one fixed build of Termux, from GitHub or F-Droid's Tsinghua
+  mirror, checks its SHA-256 and hands it to Android's installer. A new version of Termux needs new checksums there. The
+  `allow-external-apps` line is written through Termux's documents provider, after the user picked its home in Android's folder
+  picker. Until then a Termux installed from here is not sent any command, as it answers each with an error notification.
 - **Termux ↔ app:** Termux runs as another Linux user, so files cross through `LoopbackTransfer`: a one-shot HTTP
   endpoint on 127.0.0.1 with a random secret in its URL, which Termux's `curl` uploads to (`Termux.pull`) or
   downloads from (`Termux.push`). The bot token never goes to Termux, where the model could read it.

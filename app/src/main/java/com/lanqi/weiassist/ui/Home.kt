@@ -97,7 +97,7 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
                 Tab.Sessions -> SessionsTab(vm, sessionList)
                 Tab.Workspaces -> if (workspacesOn) WorkspacesTab(vm) else SessionsTab(vm, sessionList)
                 Tab.Providers -> ProvidersTab(vm, s)
-                Tab.Settings -> SettingsTab(vm, s)
+                Tab.Settings -> SettingsTab(vm, s) { onTab(Tab.Workspaces) }
             }
         }
     }

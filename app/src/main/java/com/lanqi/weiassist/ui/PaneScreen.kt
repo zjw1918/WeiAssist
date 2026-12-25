@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -123,6 +125,8 @@ fun PaneScreen(vm: AppViewModel, id: String) {
     var ending by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
+    // Here and not in its bar: that goes for a moment while the terminal is drawn again, as after coming back from the browser.
+    var signInOpened by rememberSaveable { mutableStateOf<String?>(null) }
     val message = vm.paneInput[id].orEmpty()
 
     Scaffold(
@@ -202,6 +206,9 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                 Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
+            val link = terminal?.signIn
+            // One that may be cut is not opened: without the keyboard there is room for all of it.
+            if (link != null && pane?.isAgent == true && !(typing && link.cut)) SignInBar(link.url, opened = signInOpened == link.url, onOpened = { signInOpened = link.url }, onPaste = terminal::submitClipboard)
             if (composing && terminal != null) Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 DictationBar(vm.dictation, DictationTarget.Pane)
                 Composer(
@@ -297,6 +304,27 @@ private fun PaneBox(vm: AppViewModel, p: Pane, terminals: MutableMap<String, Pan
     }
 }
 
+/** An agent shows a sign-in link: too long to select on a phone. Open it, and bring back the code it may end with. */
+@Composable
+private fun SignInBar(link: String, opened: Boolean, onOpened: () -> Unit, onPaste: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val uri = LocalUriHandler.current
+    Column(Modifier.fillMaxWidth().background(c.secondaryContainer).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        // Whose page it is, before it is opened: the address comes from the terminal.
+        val site = remember(link) { runCatching { java.net.URI(link).host }.getOrNull() ?: link.removePrefix("https://").takeWhile { it != '/' && it != '?' } }
+        Text(
+            stringResource(if (opened) R.string.ws_sign_in_paste_hint else R.string.ws_sign_in_hint, site),
+            style = MaterialTheme.typography.bodySmall, color = c.onSecondaryContainer,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (opened) {
+                Button(onClick = onPaste) { Text(stringResource(R.string.ws_sign_in_paste)) }
+                TextButton(onClick = { runCatching { uri.openUri(link) } }) { Text(stringResource(R.string.ws_sign_in_again)) }
+            } else Button(onClick = { if (runCatching { uri.openUri(link) }.isSuccess) onOpened() }) { Text(stringResource(R.string.ws_sign_in_open)) }
+        }
+    }
+}
+
 /** The keys agents need and a phone's keyboard lacks. Ctrl holds for the next key. */
 @Composable
 private fun KeyBar(t: PaneTerminal, composing: Boolean, onCompose: () -> Unit) {
@@ -337,6 +365,27 @@ class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: Strin
     private val prefs = ctx.getSharedPreferences("workspaces", Context.MODE_PRIVATE)
     private val session = TerminalSession(this, 200, this) // tmux keeps the history
     val connection = PaneConnection(scope, pane, workspaces::address) { session.receive(it, 0, it.size) }
+    /** The sign-in link on the screen now, if there is one. */
+    internal var signIn by mutableStateOf<SignInLink?>(null)
+        private set
+    private var lastLink: SignInLink? = null
+    private var looking = false
+
+    /** Look for a sign-in link once the screen has settled a little: programs draw in many small steps. */
+    private fun lookForLink() {
+        if (looking) return
+        looking = true
+        scope.launch {
+            delay(LOOK_AFTER_MS)
+            looking = false
+            val e = session.emulator ?: return@launch
+            signIn = signInLink(List(e.mRows) { e.screen.getSelectedText(0, it, e.mColumns, it) }, e.mColumns)?.orWhole(lastLink)?.also { lastLink = it }
+        }
+    }
+
+    /** The user copied a sign-in code: into the terminal, and Enter. */
+    fun submitClipboard() { clipboard().primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(::message) }
+
     /** The Ctrl key of the key bar is down, for one key. */
     var ctrl by mutableStateOf(false)
     private var textSize = prefs.getInt(KEY_TEXT_SIZE, (12 * ctx.resources.displayMetrics.scaledDensity).toInt())
@@ -384,7 +433,7 @@ class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: Strin
     override fun resize(columns: Int, rows: Int) = connection.resize(columns, rows)
 
     // From the terminal.
-    override fun onTextChanged(s: TerminalSession) = view.onScreenUpdated()
+    override fun onTextChanged(s: TerminalSession) { view.onScreenUpdated(); lookForLink() }
     override fun onTitleChanged(s: TerminalSession) = Unit
     override fun onCopyTextToClipboard(s: TerminalSession?, text: String?) { if (!text.isNullOrEmpty()) clipboard().setPrimaryClip(ClipData.newPlainText("terminal", text)) }
     override fun onPasteTextFromClipboard(s: TerminalSession?) = paste()
@@ -431,5 +480,6 @@ class PaneTerminal(private val ctx: Context, workspaces: Workspaces, pane: Strin
         const val TAG = "PaneTerminal"
         const val KEY_TEXT_SIZE = "text_size"
         const val ENTER_AFTER_MS = 300L
+        const val LOOK_AFTER_MS = 700L
     }
 }

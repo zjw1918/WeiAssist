@@ -148,6 +148,8 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         }
         when (r.first) {
             0 -> Unit
+            // Termux ran nothing: it doesn't take commands from other apps yet, or isn't unpacked. Its setup shows which.
+            REFUSED -> return problem(r.second.trim(), needsSetup = true)
             NO_TOOLS -> return problem("tmux and curl are missing in Termux.", needsSetup = true)
             WRONG_PROCESSOR -> return problem("Agent workspaces need a 64-bit ARM phone.", needsSetup = false)
             else -> return problem(r.second.trim().ifEmpty { "exit code ${r.first}" }, needsSetup = false)
@@ -185,7 +187,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
 
     private suspend fun ask(script: String): Pair<Int, String>? {
         val r = termux.execute(arrayOf("-c", script, "bash", version), 40) ?: return null
-        if (r.getInt("err", Termux.RESULT_OK) != Termux.RESULT_OK) return 1 to r.getString("errmsg").orEmpty()
+        if (r.getInt("err", Termux.RESULT_OK) != Termux.RESULT_OK) return REFUSED to r.getString("errmsg").orEmpty()
         return r.getInt("exitCode", -1) to (r.getString("stdout").orEmpty() + r.getString("stderr").orEmpty())
     }
 
@@ -250,6 +252,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         private const val NOT_THERE = 10
         private const val NO_TOOLS = 11
         private const val WRONG_PROCESSOR = 12
+        private const val REFUSED = 1000 // no exit code of a program
 
         /** $1 = this app's version of wei. */
         private val START = """

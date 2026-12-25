@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
@@ -23,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -37,11 +39,12 @@ import kotlinx.coroutines.delay
 
 /**
  * Sets Linux commands up (the bash tool, for every engine): Termux itself ([TermuxSteps]), then its basic tools
- * (curl, tmux), installed from here, and a check that Termux reaches the internet.
+ * (curl, tmux), installed from here, and a check that Termux reaches the internet. Opened from the
+ * Workspaces tab ([workspaces]) it leaves out what they don't need, and closes by itself when the rest is done.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TermuxSetupScreen(termux: Termux, onClose: () -> Unit) {
+fun TermuxSetupScreen(termux: Termux, workspaces: Boolean = false, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val view = rememberTermuxView(termux)
     val local = view.local
@@ -58,6 +61,16 @@ fun TermuxSetupScreen(termux: Termux, onClose: () -> Unit) {
     }
     val i = inspection
     val answers = local.sendable && i != null && i.problem == null
+    // A Termux that was installed from here has nothing of the user's in it: its tools need no question. In one they had
+    // before, this upgrades their packages, so there they start it.
+    LaunchedEffect(answers, i?.tools) { if (answers && i?.tools == false && installed == null && termux.installer.fresh) termux.installTools() }
+    val done = answers && i!!.tools
+    // Not if nothing was missing: who came to check wants to see it.
+    var missing by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(done, i, local) {
+        if (!local.sendable || !local.unrestricted || i != null && !done) missing = true
+        else if (workspaces && done && missing) onClose()
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -104,8 +117,8 @@ fun TermuxSetupScreen(termux: Termux, onClose: () -> Unit) {
                     if (installing) InstallProgressLine(progress)
                     if (answers && !i!!.tools && !installing) FilledTonalButton(onClick = termux::installTools) { Text(stringResource(R.string.termux_install)) }
                 }
-                GroupDivider()
-                Step(
+                if (!workspaces) GroupDivider()
+                if (!workspaces) Step(
                     stringResource(R.string.termux_step_network),
                     when {
                         !answers || !i!!.curl -> StepState.Pending
@@ -114,17 +127,19 @@ fun TermuxSetupScreen(termux: Termux, onClose: () -> Unit) {
                     },
                     detail = if (answers && i!!.curl && i.network == null) stringResource(R.string.termux_step_network_hint) else null,
                 )
-                GroupDivider()
-                StorageStep(local)
+                if (!workspaces) GroupDivider()
+                if (!workspaces) StorageStep(local)
             }
 
             Column(Modifier.padding(horizontal = 4.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when {
+                    // Only the battery question is left, which some phones don't let the user settle.
+                    workspaces && done -> Button(onClick = onClose) { Text(stringResource(R.string.ws_setup_continue)) }
                     i?.ready == true && local.unrestricted -> Text(stringResource(R.string.termux_ready_all), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
                     i?.ready == true -> Text(stringResource(R.string.termux_ready_restricted), style = MaterialTheme.typography.bodyMedium)
                     installed?.first == false && !installing -> Text(stringResource(R.string.termux_install_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
-                if (local.sendable && !installing) TextButton(onClick = { asks++ }) { Text(stringResource(R.string.termux_check_again)) }
+                if (local.sendable && !installing) TextButton(onClick = { termux.installer.askAnyway(); asks++ }) { Text(stringResource(R.string.termux_check_again)) }
                 DetailsLog(if (installing) progress?.log.orEmpty() else installed?.second.orEmpty())
             }
         }

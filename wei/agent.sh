@@ -61,7 +61,12 @@ npm_agent() { # name, package, npm's options…; the one the user has in Termux 
 }
 case "$kind" in
 agy)
-	[ -x "$HOME/.local/bin/agy" ] || die "Antigravity is not installed: set it up in WeiAssist → Settings."
+	if [ ! -x "$HOME/.local/bin/agy" ]; then
+		say "Installing Antigravity with Google's installer…"
+		command -v tar > /dev/null || packages tar || die "Termux could not install tar."
+		curl -fsSL --connect-timeout 30 https://antigravity.google/cli/install.sh | bash || die "Antigravity could not be installed."
+		[ -x "$HOME/.local/bin/agy" ] || die "Antigravity's program is missing after its installation."
+	fi
 	# It reads skills from the folders it is given, for this launch only.
 	s="$WEI_HOME/skill/.agents/skills/wei"; mkdir -p "$s"
 	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one.\n---\n%s\n' "$(cat "$guide")" > "$s/SKILL.md"
@@ -111,9 +116,26 @@ esac
 if ! command -v proot-distro > /dev/null; then
 	packages proot-distro || die "Termux could not install proot-distro."
 fi
+# Ubuntu's own minimal system from a mirror, where Docker Hub, proot-distro's source, is blocked (as in setup-proot.sh).
+ubuntu_from_mirror() {
+	base=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/26.04/release
+	sums="$(curl -fsSL --retry 2 "$base/SHA256SUMS")" || return 1
+	f="$(printf '%s\n' "$sums" | grep -o 'ubuntu-base-[0-9.]*-base-arm64\.tar\.gz' | sort -V | tail -1)"
+	[ -n "$f" ] || return 1
+	curl -fL --retry 2 -o "$WEI_HOME/$f" "$base/$f" &&
+		(cd "$WEI_HOME" && printf '%s\n' "$sums" | grep " \*$f\$" | sha256sum -c -) || { rm -f "$WEI_HOME/$f"; return 1; }
+	proot-distro remove ubuntu > /dev/null 2>&1 # what the failed try left would block the name; it was made just now, see below
+	proot-distro install --name ubuntu "$WEI_HOME/$f"; c=$?
+	rm -f "$WEI_HOME/$f"
+	return $c
+}
 if ! proot-distro login ubuntu -- true > /dev/null 2>&1; then
+	# One that is there but doesn't start has the user's sign-ins and files: never replaced here.
+	for o in containers installed-rootfs; do
+		[ ! -e "$PREFIX/var/lib/proot-distro/$o/ubuntu" ] || die "Ubuntu is in Termux but doesn't start. Try again; if it stays so, run in a shell: proot-distro login ubuntu"
+	done
 	say "Installing Ubuntu in Termux (once, a few minutes)…"
-	proot-distro install ubuntu || die "Ubuntu could not be installed. If Docker Hub is blocked on your network, set up DeepSeek Harness in WeiAssist → Settings first: it gets Ubuntu from a mirror."
+	proot-distro install ubuntu || { say "That didn't work; trying a mirror…"; ubuntu_from_mirror; } || die "Ubuntu could not be installed. Check the phone's connection and its free storage, then start this again."
 fi
 # See dsh-host/termux/setup-proot.sh: some networks refuse IPv6 lookups, and glibc then fails the whole lookup.
 exec proot-distro login ubuntu --work-dir "$PWD" -- env WEI_INSIDE=1 WEI_HOME="$WEI_HOME" WEI_PANE="$WEI_PANE" OSC7577_TOKEN="$OSC7577_TOKEN" \

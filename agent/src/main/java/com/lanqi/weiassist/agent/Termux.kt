@@ -42,6 +42,9 @@ class Termux(context: Context) {
         ContextCompat.registerReceiver(app, receiver, IntentFilter(ACTION_RESULT), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    /** Installs Termux itself. */
+    val installer = TermuxApp(app)
+
     fun installed() = runCatching { app.packageManager.getPackageInfo(PACKAGE, 0) }.isSuccess
 
     /** Termux's Google Play build has no RUN_COMMAND service; the F-Droid and GitHub builds do. */
@@ -537,7 +540,8 @@ class Termux(context: Context) {
             command -v curl > /dev/null && curl -s -o /dev/null --max-time 8 -w "network=%{http_code}\n" https://wttr.in 2> /dev/null
             exit 0
         """.trimIndent()
-        val r = execute(arrayOf("-c", script), 30) ?: return Inspection(problem = NO_ANSWER)
+        // Some phones (realme) freeze Termux in the middle of a command. Sending another wakes it up.
+        val r = execute(arrayOf("-c", script), 12) ?: execute(arrayOf("-c", script), 30) ?: return Inspection(problem = NO_ANSWER)
         if (r.getInt("err", RESULT_OK) != RESULT_OK) return Inspection(problem = r.getString("errmsg").orEmpty().ifBlank { "Termux could not run the command." })
         return parseInspection(r.getString("stdout").orEmpty())
     }
@@ -627,24 +631,13 @@ class Termux(context: Context) {
         }
     }
 
-    /**
-     * Where to download Termux when GitHub is slow or blocked (mainland China): F-Droid's build on the Tsinghua mirror of
-     * F-Droid, at the version F-Droid suggests (its stable one). If f-droid.org doesn't answer either, a known version.
-     */
-    suspend fun mirrorApkUrl(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val code = runCatching {
-            com.lanqi.weiassist.core.Http.with(connectMs = 6_000, readMs = 6_000).newCall(com.lanqi.weiassist.core.Http.get(FDROID_API)).execute()
-                .use { org.json.JSONObject(it.body.string()).getInt("suggestedVersionCode") }
-        }.getOrNull() ?: FALLBACK_VERSION_CODE
-        "$FDROID_MIRROR/com.termux_$code.apk"
-    }
-
     /** Why bash can't run now (for the model and Settings), or null when it can. */
     fun setupProblem(): String? = when {
         !installed() -> "Termux is not installed, so bash is not available. Tell the user: install Termux (from F-Droid or GitHub), then\n$SETUP"
         !runnable() -> "The installed Termux (probably its Google Play build) cannot run commands for other apps. " +
             "Tell the user: install Termux from F-Droid or GitHub (uninstall the Google Play one first; its files are lost), then\n$SETUP"
         !permitted() -> "This app may not run commands in Termux yet. Tell the user:\n$SETUP"
+        installer.refuses -> "Termux does not take commands from this app yet. Tell the user to finish Settings → Linux commands (Termux) → Set up Linux commands."
         else -> null
     }
 
@@ -699,10 +692,6 @@ class Termux(context: Context) {
         private const val INSTALL_SEC = 30 * 60L
         /** [installTools]' output, in Termux's home. */
         private const val TOOLS_LOG = ".weiassist-tools.log"
-        private const val FDROID_API = "https://f-droid.org/api/v1/packages/com.termux"
-        private const val FDROID_MIRROR = "https://mirrors.tuna.tsinghua.edu.cn/fdroid/repo"
-        /** Termux 0.118.3, F-Droid's stable build in November 2026: used only when f-droid.org can't be reached. */
-        private const val FALLBACK_VERSION_CODE = 1002
         const val NO_ANSWER = "No answer from Termux. Open Termux once, and allow it to run in the background."
 
         /** [inspect]'s output (key=value lines). Pure, for tests. */

@@ -20,7 +20,7 @@ screen, with WeiAssist's safety checks.
 Sessions, the three engines, phone tasks, the supervisor, Telegram, voice and the gateway stay as they are.
 
 - Workspaces are new modules and a new tab, behind **Settings → Agent workspaces (beta)**, off by default. Off means no
-  tab, no process and no setup.
+  tab, no process and no setup. Turning it on opens the tab, which leads through [the setup](#setting-it-up).
 - `SessionManager`, `SessionStore`, `SessionReducer` and the `AgentCore` contract are not touched in phases 1–3.
 - Existing code changes in four known places only, each its own commit with the existing tests passing:
 
@@ -171,7 +171,7 @@ Only Claude Code needs Ubuntu (tested 2026-12-24 on the Realme, inside Termux's 
 
 | Agent | Where it runs | Why |
 |---|---|---|
-| Antigravity | Termux | Google ships an Android build; installed in Settings → AI engine |
+| Antigravity | Termux | Google ships an Android build; its installer runs in the pane, unless Settings → AI engine already ran it |
 | Pi (CLI) | Termux | Plain JavaScript, on Termux's Node |
 | Codex | Termux, under `proot` | Its Linux build is static and runs. `proot` only shows it an `/etc/resolv.conf`, which Android lacks |
 | Claude Code | Ubuntu (`proot-distro`) | Android ends its Linux build for a forbidden system call (`SIGSYS`), and it may not be changed, see below |
@@ -191,6 +191,41 @@ command and stop the whole team each time. WeiAssist therefore starts it without
 starts it, and in its terminal at every start. `/permissions` in Codex changes it for that conversation. Whoever sets a sandbox or approval
 policy in their own `~/.codex/config.toml` keeps it; Codex then asks the user to run each command without the sandbox.
 WeiAssist doesn't switch the other agents' permission questions off; the user can, in that agent. Claude Code may use `wei ls`, `ask`, `send`, `reply`, `read` and `wait` without asking each time.
+
+## Setting it up
+
+It has to be doable on a phone, by somebody who has never seen a terminal: **one button at a time, nothing to type, no page to find.**
+
+| Step | Before (until 2026-12-24) | Now |
+|---|---|---|
+| Before anything | Connect an AI provider on the welcome screen, which workspaces don't need | **Skip for now** opens the app; what does need one brings that screen back |
+| Finding it | Turn it on in Settings, then look for the tab | The switch opens the tab |
+| Termux | A GitHub page with six files to choose from, in the browser | One button: the app downloads the right one, checks it, and Android installs it |
+| Termux takes commands | Paste a command into Termux | Open Termux once, then two taps in Android's folder picker; the app writes the line |
+| Battery | Find the setting in Termux's app info | Android's own question, one tap |
+| Tools (tmux) | Press Install, press Back | By itself, in a Termux installed from here; then the setup closes |
+| Left halfway | "Workspaces can't start", with Termux's error, and no way on | Back to the step that is missing |
+| First project | Type a path; `~/` was filled in and refused | A name is filled in: Start is enough |
+| Antigravity | Another setup screen in Settings first | Installs itself in its terminal, like the others |
+| Signing in | Select a link of several rows in the terminal, and paste the code with the last key of the bar | **Open sign-in page**, then **Paste code** |
+
+The link for signing in is found on the terminal's screen (`signInLink`), as Claude Code and Codex don't report that they wait for one.
+The bar names the site before it is opened, because that address comes from a program.
+
+Tested from nothing on an Android 14 emulator, 2026-12-24, twice: once with GitHub's build, once with the mirror's. From no Termux to
+the open workspaces took about 3 minutes, and Claude Code with its Ubuntu was ready to sign in about 5 minutes after **Install and start**.
+Antigravity took half a minute. Both sign-in links were found, and a wrong code pasted for Antigravity reached Google. Not tried: a real
+sign-in through the bar, Codex's and Pi's.
+
+The first run on a phone (Realme, 2026-12-25) got stuck: ColorOS froze Termux a second into the first command, and the screen blamed
+Termux's settings. So the battery question now comes before the first command, and a check that gets no answer in 12 seconds is sent
+again, which wakes Termux. The exemption alone doesn't stop ColorOS: it froze Termux with it too, in the middle of installing Claude
+Code. Only its own switch does (App info → Battery usage → Allow background activity), so on Realme, OPPO and OnePlus the battery step
+asks for that one too. With it on, four hours in the background brought only two freezes, of 1.2 seconds each, which ColorOS does while an
+app opens; Claude Code was still waiting at its sign-in link, also after an update of WeiAssist. The next run, from no app to the open
+workspaces, took about 3 minutes.
+
+It is the same screen as Settings → Linux commands (Termux), without its two optional steps.
 
 ## On screen
 
@@ -329,8 +364,7 @@ On the same Realme, in the app, 2026-12-24:
   With 4 agents open it was refused, and said so instead of closing others.
 - **Updating the app** with five agents open replaced `wei serve`, and all went on.
 - **Ending tmux by force:** all panes showed as stopped; all four agents came back and knew what they had been told.
-- **Not tested:** a tablet, another phone, the first installation of Ubuntu and Claude Code from nothing, a network where npm or Docker
-  Hub is blocked, and what Android does to many processes over hours.
+- **Not tested:** a tablet, another phone, a network where npm or Docker Hub is blocked (for Ubuntu there is a mirror to fall back on, not tried), and what Android does to many processes over hours.
 
 ## Phase 4 on the phone
 

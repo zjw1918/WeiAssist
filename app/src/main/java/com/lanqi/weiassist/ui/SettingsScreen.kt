@@ -42,7 +42,7 @@ import com.lanqi.weiassist.agent.AgentState
 /** The Settings tab: what the assistant may use on this phone, and the app itself. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsTab(vm: AppViewModel, s: AgentState) {
+fun SettingsTab(vm: AppViewModel, s: AgentState, openWorkspaces: () -> Unit) {
     val ctx = LocalContext.current
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
     fun open(intent: Intent) = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -117,7 +117,7 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
             EngineSection(vm, s, openDshSetup = { dshSetup = true }, openAgySetup = { agySetup = true })
 
             SectionHeader(stringResource(R.string.ws_settings_title))
-            WorkspacesSection(vm)
+            WorkspacesSection(vm, openWorkspaces)
 
             SectionHeader(stringResource(R.string.gateway_title))
             GatewaySection(vm) { gatewaySetup = true }
