@@ -49,4 +49,16 @@ class PhoneDeskTest {
         desk.onMessages(listOf(ask(1, "a", "one")))
         assertEquals(emptyList<String>(), log)
     }
+
+    @Test fun theAgentHearsWhatCameOfIt() {
+        fun step(d: Decision?) = ChatItem.Step("tap", "[1]", d?.allowed, "", decision = d)
+        val before = listOf(ChatItem.User("old"), step(Decision("Pay", false)), ChatItem.Assistant("old answer"), ChatItem.User("task"))
+        fun told(vararg i: ChatItem, stopped: Boolean = false) = PhoneDesk.outcome(before + i, stopped)
+        assertEquals("It ended without an answer.", told())
+        assertEquals("done", told(step(Decision("Delete all", true)), ChatItem.Assistant("done")))
+        assertEquals("It failed: no network", told(ChatItem.Error("no network")))
+        assertEquals("The user stopped it. So far:\nhalf", told(ChatItem.Assistant("half"), stopped = true))
+        assertTrue(told(step(Decision("Delete all", false))).startsWith("The user was asked and did not allow the tap on “Delete all”"))
+        assertTrue(told(step(Decision("", false)), ChatItem.Assistant("I stopped.")).endsWith("\nI stopped."))
+    }
 }

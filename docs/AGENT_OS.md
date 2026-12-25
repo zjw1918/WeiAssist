@@ -1,6 +1,6 @@
 # Agent workspaces: WeiAssist as an Android agent OS
 
-Status: **phases 0–3 built** on `feat/agent-os` (2026-12-24), phase 4 built but not yet tried on a real app, and part of phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
+Status: **phases 0–4 built** on `feat/agent-os` (2026-12-24), and part of phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
 the rest of the app.
 
 ## Goal
@@ -234,7 +234,7 @@ Each ends with something usable, and the next starts only when it works on the R
 | **1. One terminal** (done) | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
 | **2. Many agents** (done) | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
 | **3. Working together** (done) | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
-| **4. The phone** (built) | Agents ask WeiAssist's assistant | Claude Code builds an app, has it opened and tested. **Not tried yet**, see below |
+| **4. The phone** (done) | Agents ask WeiAssist's assistant | Claude Code builds an app, has it opened and tested |
 | **5. Everywhere** | Resume (done), `/agents` in Telegram (built), then "needs you" there, the supervisor, other machines | |
 
 Tests: `wei` in Go against a fake agent that sends the status protocol; the state and layout rules as plain JVM tests;
@@ -303,5 +303,22 @@ On the same Realme, in the app, 2026-12-24:
 ## Phase 4 on the phone
 
 2026-12-24, the same Realme: Claude Code found `phone` in `wei ls` and asked it twice; both went into one session in order, and the answers
-came back word for word. The accessibility service was off on that phone, and only the user can turn it on, so the answer was that
-it couldn't open the app. **Not tested: a task that really operates an app for an agent.**
+came back word for word. The accessibility service was off on that phone at first; with it on, later that day:
+
+- **The goal of phase 4:** Claude Code built a small web page, served it and had it used in Chrome; on the last build the report was right (0, 1 after
+  "milk", 0 after "Delete all"). It also had Calculator work out 4821 × 37, key by key.
+- Finding a bug through the phone is only half shown: Claude Code fixed one put there for the test, but the reports it had were wrong for another
+  reason, the taps below.
+- **Before "Delete all" the user is asked,** with who asks and what was typed. Allow, Cancel and Stop each did what they say, and the agent was
+  told. After Cancel it didn't ask the phone again.
+- A task longer than 90 s: Claude Code ended its turn, and the answer came to it as a message.
+
+Found and fixed on the way:
+
+- **The question never appeared with Antigravity** (nor could it with DeepSeek Harness, by the code; not tried): the card was drawn from a background thread, which
+  Android refuses, and the task then waited for ever. Nothing was done without the user's yes. In v0.6.0 too.
+- **Taps on buttons in web pages did nothing** in Chrome 158, though Chrome said they had. They are now a finger's tap.
+- After a "no" the agent heard only that the task ended without an answer, and asked again.
+
+**Not tested:** a task on a screen of its own (the shell backend was off, so these ran on the phone's main screen), and agents other than
+Claude Code asking.

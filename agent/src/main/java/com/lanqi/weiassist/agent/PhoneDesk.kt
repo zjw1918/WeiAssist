@@ -50,6 +50,21 @@ class PhoneDesk(private val scope: CoroutineScope, private val desk: Sessions, p
     companion object {
         const val INTERRUPTED = "WeiAssist was closed while it worked on this. Ask again if it is still needed."
 
+        /** What the agent is told of its last task, by the session's [items]. A "no" of the user's comes first: it must not simply ask again. */
+        internal fun outcome(items: List<ChatItem>, stopped: Boolean): String {
+            val task = items.subList(items.indexOfLast { it is ChatItem.User } + 1, items.size)
+            val text = when (val last = task.lastOrNull { it is ChatItem.Assistant || it is ChatItem.Error }) {
+                is ChatItem.Assistant -> last.text
+                is ChatItem.Error -> "It failed: ${last.text}"
+                else -> ""
+            }
+            if (stopped) return "The user stopped it.${if (text.isEmpty()) "" else " So far:\n$text"}"
+            val no = task.firstNotNullOfOrNull { i -> (i as? ChatItem.Step)?.decision?.takeIf { !it.allowed } }
+                ?: return text.ifEmpty { "It ended without an answer." }
+            val what = if (no.label.isEmpty()) "a tap" else "the tap on “${no.label}”"
+            return "The user was asked and did not allow $what, so it was not done. Don't ask for it again unless the user tells you to.${if (text.isEmpty()) "" else "\n$text"}"
+        }
+
         /** [SessionManager] as the desk needs it. [title]: what a session for an agent is called. */
         fun of(sessions: SessionManager, title: (String) -> String) = object : Sessions {
             override suspend fun start(session: String?, name: String, task: String): String? {
@@ -63,13 +78,7 @@ class PhoneDesk(private val scope: CoroutineScope, private val desk: Sessions, p
             override suspend fun result(session: String): String {
                 sessions.summaries.first { all -> all.firstOrNull { it.id == session }?.status?.active != true }
                 val s = sessions.snapshot(session) ?: return "The user deleted the task."
-                val last = s.items.lastOrNull { it is ChatItem.Assistant || it is ChatItem.Error || it is ChatItem.User }
-                val text = when (last) {
-                    is ChatItem.Assistant -> last.text
-                    is ChatItem.Error -> "It failed: ${last.text}"
-                    else -> ""
-                }
-                return if (sessions.stoppedByUser(session)) "The user stopped it.${if (text.isEmpty()) "" else " So far:\n$text"}" else text.ifEmpty { "It ended without an answer." }
+                return outcome(s.items, sessions.stoppedByUser(session))
             }
         }
     }
