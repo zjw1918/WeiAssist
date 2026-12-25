@@ -766,7 +766,12 @@ func (s *server) wait(c net.Conn, r *bufio.Reader, q Request) {
 		if s.find(p.ID) == nil || p.gone() {
 			state = "ended"
 		}
+		answers := s.takeAnswers(p.ID, q.From)
 		s.mu.Unlock()
+		if answers != "" {
+			_ = send(c, Answer{Text: answers})
+			return
+		}
 		if state == "ended" || slices.Contains(q.Until, state) {
 			_ = send(c, Answer{Text: state})
 			return

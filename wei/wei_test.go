@@ -490,6 +490,22 @@ func TestANoteCanBeAnswered(t *testing.T) {
 	}
 }
 
+func TestWaitingGivesTheAnswer(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "be eager")
+	f.shows(bob, "I am eager")
+	f.typed(alice, "wei wait|bob|--until|ended|--timeout|5")
+	f.wait(alice, "working")
+	if _, err := call(Request{Op: "send", From: alice, Pane: bob, Text: "review this"}); err != nil {
+		t.Fatal(err)
+	}
+	f.shows(alice, "wait> [answer from bob, another agent in this workspace] answer to review this")
+	if m := f.message(alice); m.Kind != "answer" || m.State != "delivered" {
+		t.Errorf("%+v", m)
+	}
+}
+
 func TestALateAnswerComesAsAMessage(t *testing.T) {
 	f := begin(t)
 	alice, bob := f.agent("alice"), f.agent("bob")

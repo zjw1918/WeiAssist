@@ -197,6 +197,21 @@ func (s *server) deliver(p *Pane) { // locked
 	}()
 }
 
+// takeAnswers gives pane to what from has answered it, when that still waits for the end of its turn: it asks for it now.
+func (s *server) takeAnswers(from, to string) string { // locked
+	var texts []string
+	for _, m := range s.messages {
+		if to != "" && m.From == from && m.To == to && m.Kind == "answer" && m.State == "queued" {
+			m.State = "delivered"
+			texts = append(texts, m.wording())
+		}
+	}
+	if len(texts) > 0 {
+		s.changed()
+	}
+	return strings.Join(texts, "\n\n")
+}
+
 // wording is what the receiving agent reads.
 func (m *Message) wording() string {
 	switch {
