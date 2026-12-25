@@ -517,9 +517,11 @@ class AgentController(context: Context) {
         )
         val ok = if (asks.isEmpty()) false
         else Confirmations.first(
-            // Stopped meanwhile: nobody needs to answer any more (the questions are withdrawn).
-            asks + suspend { sessions.summaries.first { l -> l.none { it.id == id && it.status.active } }; false },
+            asks,
             timeoutMs = if (asks.size > 1) REMOTE_CONFIRM_MS else null,
+            // Stopped meanwhile: nobody needs to answer any more (the questions are withdrawn).
+            until = { sessions.summaries.first { l -> l.none { it.id == id && it.status.active } } },
+            failed = { android.util.Log.w("AgentController", "could not ask the user", it) },
         )
         if (said.get() == ok) decided(ok)
         return ok

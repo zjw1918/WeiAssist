@@ -15,17 +15,20 @@ object Confirmations {
     /**
      * Ask every one of [asks] at the same time; the first real answer wins and the other questions are
      * withdrawn (cancelled). An ask returns null when it can't ask (or failed): then the others decide.
-     * Nobody can answer, or no answer within [timeoutMs] (null: wait for ever): not allowed.
+     * Nobody can answer, no answer within [timeoutMs] (null: wait for ever), or [until] returns first (nobody needs to
+     * answer any more): not allowed. [failed] is told why an ask failed.
      */
-    suspend fun first(asks: List<suspend () -> Boolean?>, timeoutMs: Long? = null): Boolean = coroutineScope {
+    suspend fun first(
+        asks: List<suspend () -> Boolean?>, timeoutMs: Long? = null, until: (suspend () -> Unit)? = null, failed: (Exception) -> Unit = {},
+    ): Boolean = coroutineScope {
         if (asks.isEmpty()) return@coroutineScope false
         val answers = Channel<Boolean?>(asks.size)
         val jobs = asks.map { ask ->
             launch {
-                val a = try { ask() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                val a = try { ask() } catch (e: CancellationException) { throw e } catch (e: Exception) { failed(e); null }
                 answers.send(a)
             }
-        }
+        } + listOfNotNull(until?.let { end -> launch { end(); answers.send(false) } })
         try {
             val wait = suspend {
                 var left = asks.size

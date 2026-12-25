@@ -12,7 +12,9 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * The agent's eyes and hands in other apps. The user turns it on in Settings → Accessibility;
@@ -417,12 +419,13 @@ class AgentAccessibilityService : AccessibilityService() {
     // ---- asking the user --------------------------------------------------------------------------
     /**
      * A confirmation card drawn on top of whatever app is in front. Accessibility services may add
-     * TYPE_ACCESSIBILITY_OVERLAY windows without the "display over other apps" permission.
+     * TYPE_ACCESSIBILITY_OVERLAY windows without the "display over other apps" permission. On the main thread, whoever
+     * asks: only Pi's calls come there by themselves, and Android doesn't add a window from a thread without a looper.
      */
-    suspend fun confirm(title: String, session: String, detailLabel: String, detail: String, danger: Boolean): Boolean {
+    suspend fun confirm(title: String, session: String, detailLabel: String, detail: String, danger: Boolean): Boolean = withContext(Dispatchers.Main) {
         val answer = CompletableDeferred<Boolean>()
         val wm = getSystemService(WindowManager::class.java)
-        val card = ConfirmCard.build(this, title, session, detailLabel, detail, danger) { answer.complete(it) }
+        val card = ConfirmCard.build(this@AgentAccessibilityService, title, session, detailLabel, detail, danger) { answer.complete(it) }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -432,7 +435,7 @@ class AgentAccessibilityService : AccessibilityService() {
         ).apply { gravity = Gravity.BOTTOM }
         wm.addView(card, lp)
         openCards[card] = answer
-        return try { answer.await() } finally {
+        try { answer.await() } finally {
             if (openCards.remove(card) != null) runCatching { wm.removeView(card) }
             delay(150)
         }
