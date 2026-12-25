@@ -26,7 +26,7 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "serve", "run", "settle", "ask", "send", "reply", "spawn", "ls", "wait", "read", "close", "type", "sleep":
+		case "serve", "keep", "run", "settle", "ask", "send", "reply", "spawn", "ls", "wait", "read", "close", "type", "sleep":
 			main()
 			return
 		case "fake-agent":
@@ -191,7 +191,7 @@ func begin(t *testing.T) *fixture {
 		_, _ = call(Request{Op: "stop"})
 		_ = os.RemoveAll(dir)
 	})
-	a, err := start()
+	a, err := start(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,13 +416,55 @@ func TestANewServerFindsThePanes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.until("it is gone", func() bool { _, err := call(Request{Op: "hello"}); return err != nil })
-	a, err := start()
+	a, err := start(false)
 	if err != nil || a.Port != f.a.Port || a.Token != f.a.Token {
 		t.Fatalf("%+v %v", a, err)
 	}
 	f.wait(id, "blocked") // the agent's runner says it again
 	f.typed(id, "working")
 	f.wait(id, "working")
+}
+
+// The app starts keep, and asks start --kept for the address.
+func TestKeepRunsTheServerUntilNothingIsLeft(t *testing.T) {
+	f := begin(t)
+	id := f.agent("one")
+	if _, err := call(Request{Op: "quit"}); err != nil {
+		t.Fatal(err)
+	}
+	f.until("it is gone", func() bool { _, err := call(Request{Op: "hello"}); return err != nil })
+	k := exec.Command(os.Args[0], "keep")
+	if err := k.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- k.Wait() }()
+	a, err := start(true)
+	if err != nil || a.Port != f.a.Port || a.Token != f.a.Token {
+		t.Fatalf("%+v %v", a, err)
+	}
+	f.typed(id, "working")
+	f.wait(id, "working")
+	select {
+	case err := <-ended:
+		t.Fatalf("keep ended while the server runs: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	// One more finds the server running and has nothing to do.
+	if err := exec.Command(os.Args[0], "keep").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(Request{Op: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("keep stayed with nothing left to keep")
+	}
 }
 
 func (f *fixture) message(id string) *Message { // the last one to a pane
@@ -1203,7 +1245,7 @@ func TestSleepingOutlivesTheServer(t *testing.T) {
 	}
 	_, _ = call(Request{Op: "quit"})
 	f.until("the old one is gone", func() bool { _, err := call(Request{Op: "hello"}); return err != nil })
-	f.until("a new server", func() bool { _, err := start(); return err == nil })
+	f.until("a new server", func() bool { _, err := start(false); return err == nil })
 	if p := f.pane(bob); !p.Asleep || p.State != "done" || p.Stopped {
 		t.Fatalf("%+v", p)
 	}

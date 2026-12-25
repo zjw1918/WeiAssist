@@ -85,6 +85,10 @@ reach each other.
   starts tmux windows, and pushes events to the app.
 - **`wei <command>`** is the CLI, over a Unix socket.
 
+A fourth, **`wei keep`**, only holds the others: the app starts it in Termux as a task that stays, and it takes in whatever
+detaches below it (`wei serve`, tmux, a server an agent left running), as Linux lets a "subreaper" do. Without it these belong to
+init, and [ColorOS ends them](#what-android-makes-hard).
+
 It is written in Go and built for Android, and that one file runs in Termux and in Ubuntu (tested). The API carries a revision
 number. The app brings the `wei` that fits it, and replaces the running server when that is another version; the agents
 run on meanwhile.
@@ -268,6 +272,7 @@ the checks to keep right, and fills a coding agent's context with screens. It st
 | Risk | Plan |
 |---|---|
 | Android 12+ ends background child processes beyond 32 on the phone | Count them in phase 0. Offer the developer setting, or set it through the shell helper where the phone allows it |
+| ColorOS ends processes without a parent when an app is opened with under 2.2 GB of memory free (`MemoryGuardAction: kill orphan process` in the log; seen with a big game open) | `wei keep` is their parent. Antigravity as the engine has a task of its own for its tmux too. The AI gateway, DeepSeek Harness and the sessions' own tmux jobs don't yet |
 | HyperOS freezes Termux | A running Termux task and "No restrictions" for battery, as for dsh |
 | Memory: several agents, plus proot | Finished agents sleep (above); one that Android ended can be started again |
 | proot is slower | Measure start and typing delay in phase 0 |

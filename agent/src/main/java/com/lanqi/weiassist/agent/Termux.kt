@@ -109,8 +109,13 @@ class Termux(context: Context) {
         val script = """
             d="${'$'}{HOME}/.weiassist-agy"; mkdir -p "${'$'}{d}/.tmux"
             [ -x "${'$'}{HOME}/.local/bin/agy" ] && command -v tmux > /dev/null || { echo "${'$'}{1}"; exit 3; }
-            $STOP_AGY
             export TMUX_TMPDIR="${'$'}{d}/.tmux"
+            # AGY_TMUX's server, or after 3 s one that tmux starts itself.
+            for i in ${'$'}(seq 30); do
+              read -r n p 2> /dev/null < "${'$'}{d}/tmux.pid" && [ "${'$'}{n}" = "${'$'}{4}" ] && [ "${'$'}(tmux display-message -p '#{pid}' 2> /dev/null)" = "${'$'}{p}" ] && break
+              sleep 0.1
+            done
+            $STOP_AGY
             # exec: agy keeps the shell's pid, which is how STOP_AGY finds it (and no other agy the user runs).
             # fd 4 stays on the terminal: with none left open on it, tmux takes the window for ended and hangs agy up.
             tmux new-session -d -s agy bash -c '
@@ -123,12 +128,15 @@ class Termux(context: Context) {
               unset TMUX TMUX_PANE TMUX_TMPDIR
               exec "${'$'}{HOME}/.local/bin/agy" acp <&3 >&3 3>&-
             ' agy "${'$'}{2}" "${'$'}{3}"
+            tmux set-option -s exit-empty on 2> /dev/null # the server ends with agy
             # One that dies at once (a build the phone can't run): say why instead of letting the app wait.
             sleep 2
             tmux has-session -t agy 2> /dev/null || { echo "Antigravity stopped at once:"; tail -15 "${'$'}{d}/agy.log"; exit 4; }
         """.trimIndent()
         watchForAppEnd()
-        val r = execute(arrayOf("-c", script, "bash", AgySetup.NOT_SET_UP, port.toString(), secret), 30) ?: return NO_ANSWER
+        val nonce = System.nanoTime().toString()
+        begin(arrayOf("-c", AGY_TMUX, "bash", nonce), "agy")
+        val r = execute(arrayOf("-c", script, "bash", AgySetup.NOT_SET_UP, port.toString(), secret, nonce), 30) ?: return NO_ANSWER
         if (r.getInt("err", RESULT_OK) != RESULT_OK) return "Termux could not start Antigravity: ${r.getString("errmsg").orEmpty()}"
         val code = r.getInt("exitCode", -1)
         if (code != 0) return r.getString("stdout").orEmpty().ifBlank { r.getString("stderr").orEmpty() }.ifBlank { "exit code $code" }
@@ -355,9 +363,15 @@ class Termux(context: Context) {
             # end is never told: the job then ends at the app's next start, by the sweep there.
             read -r -u 3 _
         """.trimIndent() + "\n" + STOP_DSH + "\n" + STOP_AGY + "\n" + Workspaces.STOP_IF_WANTED + "\n" + STOP_ALL
-        // No result wanted: Termux holds the task, not this app.
-        start(command(arrayOf("-c", script, "bash", lifeline.port.toString(), lifeline.token), "watcher"))
+        begin(arrayOf("-c", script, "bash", lifeline.port.toString(), lifeline.token), "watcher")
     }
+
+    /**
+     * Start bash with [args] in Termux as a task that stays, with no result: Termux holds it, not this app. What must run on
+     * and isn't to be ended by the phone belongs under one: ColorOS ends processes without a parent (reparented to init, as
+     * all that detaches is) when an app is opened and memory is short.
+     */
+    internal fun begin(args: Array<String>, label: String) { start(command(args, label)) }
 
     /**
      * Copy [path] (relative to session [session]'s folder, or absolute) out of Termux into [dest], at most [maxBytes]:
@@ -742,6 +756,18 @@ class Termux(context: Context) {
 
         /** Ends the agy this app started (its pid, if that still is an `agy acp`). */
         private const val STOP_AGY = """p="${'$'}(cat "${'$'}{HOME}/.weiassist-agy/agy.pid" 2> /dev/null)"; [ -n "${'$'}{p}" ] && tr '\0' ' ' < "/proc/${'$'}{p}/cmdline" 2> /dev/null | grep -q '/agy acp ' && kill "${'$'}{p}" 2> /dev/null; rm -f "${'$'}{HOME}/.weiassist-agy/agy.pid""""
+
+        /** agy's tmux server, in place of an earlier one, as the task itself (see [begin]). $1 = the launch it is for. */
+        private val AGY_TMUX = """
+            d="${'$'}{HOME}/.weiassist-agy"
+            [ -x "${'$'}{HOME}/.local/bin/agy" ] && command -v tmux > /dev/null || exit 0
+            mkdir -p "${'$'}{d}/.tmux"; export TMUX_TMPDIR="${'$'}{d}/.tmux"
+            $STOP_AGY
+            tmux kill-server 2> /dev/null
+            for i in ${'$'}(seq 20); do tmux list-sessions 2>&1 | grep -q "no server\|error connecting" && break; sleep 0.1; done
+            echo "${'$'}{1} ${'$'}${'$'}" > "${'$'}{d}/tmux.pid"
+            exec tmux -D > /dev/null 2>&1
+        """.trimIndent()
 
         /** Ends every session's tmux jobs and running commands. */
         private val STOP_ALL get() = PRELUDE + """

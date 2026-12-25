@@ -105,9 +105,11 @@ func main() {
 		os.Exit(run(args[1], args[3:]))
 	case "serve":
 		err = serve()
+	case "keep": // started by the app, and stays
+		err = keep()
 	case "start":
 		var a Answer
-		if a, err = start(); err == nil {
+		if a, err = start(arg(1) == "--kept"); err == nil {
 			err = json.NewEncoder(os.Stdout).Encode(a)
 		}
 	case "ls":
@@ -164,7 +166,7 @@ func main() {
 			q.Name = rest[1]
 		}
 		if q.From == "" {
-			if _, err = start(); err != nil {
+			if _, err = start(false); err != nil {
 				break
 			}
 			if q.Dir == "" {
@@ -271,13 +273,26 @@ func print(a Answer, err error) error {
 }
 
 // start makes sure a server of this version runs, and says how to reach it. A server of another version is replaced; the
-// panes go on meanwhile.
-func start() (Answer, error) {
+// panes go on meanwhile. kept: a [keep] was started just before and brings the server up; without one it is started here.
+func start(kept bool) (Answer, error) {
 	a, err := call(Request{Op: "hello"})
 	if err == nil && a.Version == version {
 		return a, nil
 	}
-	if err == nil {
+	if kept {
+		for i := 0; i < 50; i++ {
+			time.Sleep(100 * time.Millisecond)
+			if a, err = call(Request{Op: "hello"}); err == nil && a.Version == version {
+				return a, nil
+			}
+		}
+	}
+	return launch()
+}
+
+// launch starts a server of this version, in place of one that runs.
+func launch() (a Answer, err error) {
+	if _, err := call(Request{Op: "hello"}); err == nil {
 		_, _ = call(Request{Op: "quit"})
 	}
 	self, err := os.Executable()
@@ -302,7 +317,7 @@ func start() (Answer, error) {
 			if err := c.Start(); err != nil {
 				return a, err
 			}
-			go c.Wait()
+			_ = c.Process.Release() // keep waits for every child itself; start ends before the server does
 		}
 		time.Sleep(100 * time.Millisecond)
 		if a, err = call(Request{Op: "hello"}); err == nil && a.Version == version {
@@ -311,4 +326,25 @@ func start() (Answer, error) {
 	}
 	b, _ := os.ReadFile(filepath.Join(home(), "serve.log"))
 	return a, fmt.Errorf("the server did not start: %s", b)
+}
+
+// keep starts the server and stays as long as anything of it runs: the server, tmux, what agents left running. All of
+// these detach, and would belong to init. ColorOS ends such processes when an app is opened and memory is short ("kill
+// orphan process" in its log); keep takes them in, and is itself a child of Termux, which started it. After an update
+// the new server has a keep of its own, and the old one stays for the terminals that are still open.
+func keep() error {
+	if a, err := call(Request{Op: "hello"}); err == nil && a.Version == version {
+		return nil
+	}
+	if err := adoptOrphans(); err != nil {
+		return err // start does it without
+	}
+	if _, err := launch(); err != nil {
+		return err
+	}
+	for {
+		if _, err := syscall.Wait4(-1, nil, 0, nil); err != nil && err != syscall.EINTR {
+			return nil // nothing left
+		}
+	}
 }

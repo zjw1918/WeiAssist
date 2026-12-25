@@ -141,9 +141,13 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
 
     private suspend fun start(): WeiAddress? {
         termux.setupProblem()?.let { return problem(it, needsSetup = true) }
+        // Its own command, which stays: what wei starts belongs to it (wei/main.go, keep). Without wei there it does nothing.
+        fun keep() = termux.begin(arrayOf("-c", KEEP, "bash", version), "workspaces")
+        keep()
         var r = ask(START) ?: return problem(Termux.NO_ANSWER, needsSetup = false)
         if (r.first == NOT_THERE) {
             install()?.let { return problem(it, needsSetup = false) }
+            keep()
             r = ask(START) ?: return problem(Termux.NO_ANSWER, needsSetup = false)
         }
         when (r.first) {
@@ -260,7 +264,15 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             command -v tmux > /dev/null && command -v curl > /dev/null || exit $NO_TOOLS
             w="$DIR/bin/wei"
             [ -x "${'$'}{w}" ] && [ "${'$'}("${'$'}{w}" version)" = "${'$'}{1}" ] || exit $NOT_THERE
-            exec "${'$'}{w}" start
+            exec "${'$'}{w}" start --kept
+        """.trimIndent()
+
+        /** $1 = this app's version of wei. */
+        private val KEEP = """
+            w="$DIR/bin/wei"
+            [ -x "${'$'}{w}" ] && [ "${'$'}("${'$'}{w}" version)" = "${'$'}{1}" ] || exit 0
+            command -v tmux > /dev/null || exit 0
+            exec "${'$'}{w}" keep > /dev/null 2>&1
         """.trimIndent()
 
         /** $1 = where to fetch wei, $2 = the script that decides whether the phone may sleep (wei runs it). */
