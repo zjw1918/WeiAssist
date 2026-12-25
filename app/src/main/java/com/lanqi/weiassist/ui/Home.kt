@@ -3,25 +3,48 @@ package com.lanqi.weiassist.ui
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.AppViewModel
 import com.lanqi.weiassist.R
@@ -61,20 +84,9 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
-            NavigationBar {
+            TabBar {
                 Tab.entries.filter { it != Tab.Workspaces || workspacesOn }.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t, onClick = { onTab(t) },
-                        label = { Text(stringResource(t.label)) },
-                        icon = {
-                            BadgedBox(badge = { 
-                                if (t == Tab.Sessions && running > 0) Badge { Text("$running") }
-                                if (t == Tab.Workspaces && waiting > 0) Badge { Text("$waiting") }
-                             }) {
-                                AppIcon(t.icon, null)
-                            }
-                        },
-                    )
+                    TabItem(t, selected = tab == t, count = when (t) { Tab.Sessions -> running; Tab.Workspaces -> waiting; else -> 0 }) { onTab(t) }
                 }
             }
         },
@@ -88,5 +100,35 @@ fun HomeScreen(vm: AppViewModel, s: AgentState, tab: Tab, onTab: (Tab) -> Unit) 
                 Tab.Settings -> SettingsTab(vm, s)
             }
         }
+    }
+}
+
+/** The bottom bar, as Material's but 64dp high and not 80: the lists get the room. It grows with the user's font size. */
+@Composable
+private fun TabBar(items: @Composable RowScope.() -> Unit) = Surface(color = NavigationBarDefaults.containerColor) {
+    Row(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets).heightIn(min = 64.dp).selectableGroup(), content = items)
+}
+
+/** [count] is on its icon, unless 0. */
+@Composable
+private fun RowScope.TabItem(t: Tab, selected: Boolean, count: Int, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val touches = remember { MutableInteractionSource() }
+    val pill by animateColorAsState(if (selected) c.secondaryContainer else c.secondaryContainer.copy(alpha = 0f), label = "tab")
+    Column(
+        // All of its share of the bar can be tapped; only the pill shows it.
+        Modifier.weight(1f).selectable(selected, touches, indication = null, role = Role.Tab, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.size(width = 56.dp, height = 28.dp).clip(CircleShape).background(pill).indication(touches, ripple()))
+            BadgedBox(badge = { if (count > 0) Badge { Text("$count") } }) {
+                AppIcon(t.icon, null, Modifier.size(22.dp), tint = if (selected) c.onSecondaryContainer else c.onSurfaceVariant)
+            }
+        }
+        Text(
+            stringResource(t.label), style = MaterialTheme.typography.labelMedium, color = if (selected) c.onSurface else c.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
