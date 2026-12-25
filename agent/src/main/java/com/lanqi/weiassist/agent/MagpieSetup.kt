@@ -144,17 +144,19 @@ class MagpieSetup(context: Context, private val termux: Termux, private val scop
     /** At the app's start: on again if the user left it on and it isn't running (a reboot without Termux:Boot). */
     suspend fun autoStart() {
         if (!_enabled.value || termux.setupProblem() != null) return
-        if (withContext(Dispatchers.IO) { GatewayLink.serving() }) return
+        // One that an earlier version of the app started has no task to hold it (see LAUNCH): it is started again, once.
+        if (withContext(Dispatchers.IO) { GatewayLink.serving() } && (prefs.getBoolean(KEY_HELD, false) || !status().running)) return
         start()?.let { Log.w(TAG, "autostart: $it") }
     }
 
     /**
      * Start magpie in its tmux session; one running is replaced. Its launch script (with the console's key) is a file
-     * in ~/.weiassist-magpie, which the Termux:Boot script runs too. It runs again if it stops (a crash, an update).
+     * in ~/.weiassist-magpie. It runs again if it stops (a crash, an update). [LAUNCH], a file there too, starts the
+     * session and stays; the Termux:Boot script runs it as well.
      */
     private suspend fun start(): String? {
         termux.setupProblem()?.let { return it }
-        // $1 = the console's key.
+        // $1 = the console's key, $2 = LAUNCH.
         val script = Termux.PRELUDE + """
             d="${'$'}{HOME}/.weiassist-magpie"; mkdir -p "${'$'}{d}/.tmux"
             [ -x "$BIN" ] && command -v tmux > /dev/null || { echo "$NOT_SET_UP"; exit 3; }
@@ -173,16 +175,26 @@ class MagpieSetup(context: Context, private val termux: Termux, private val scop
             chmod 700 "${'$'}{d}/run.sh"
             # Keep the log small: it is only for the setup screen.
             [ -f "${'$'}{d}/magpie.log" ] && tail -c 200000 "${'$'}{d}/magpie.log" > "${'$'}{d}/magpie.log.1" && mv "${'$'}{d}/magpie.log.1" "${'$'}{d}/magpie.log"
-            ${launchMagpie()}
-            sleep 2
-            TMUX_TMPDIR="${'$'}{d}/.tmux" tmux has-session -t magpie 2> /dev/null || { echo "magpie stopped at once:"; tail -15 "${'$'}{d}/magpie.log"; exit 4; }
+            printf '%s\n' "${'$'}{2}" > "${'$'}{d}/launch.sh"; chmod 700 "${'$'}{d}/launch.sh"
+            rm -f "${'$'}{d}/launched"
             # Termux:Boot (if installed) starts it after a reboot.
             b="${'$'}{HOME}/.termux/boot"; mkdir -p "${'$'}{b}"
-            printf '%s\n' '#!$PREFIX/bin/sh' '# Written by WeiAssist: start the AI gateway (magpie) after a reboot.' '${launchMagpie()}' > "${'$'}{b}/weiassist-magpie"
+            printf '%s\n' '#!$PREFIX/bin/sh' '# Written by WeiAssist: start the AI gateway (magpie) after a reboot.' 'exec "${'$'}{HOME}/.weiassist-magpie/launch.sh"' > "${'$'}{b}/weiassist-magpie"
             chmod 700 "${'$'}{b}/weiassist-magpie"
         """.trimIndent()
-        val r = run(script, 30, webKey) ?: return Termux.NO_ANSWER
-        if (r.first != 0) return r.second.ifBlank { "Termux could not start the gateway (exit code ${r.first})." }.trim()
+        val check = """
+            d="${'$'}{HOME}/.weiassist-magpie"
+            for i in ${'$'}(seq 80); do [ -f "${'$'}{d}/launched" ] && break; sleep 0.1; done
+            sleep 2
+            TMUX_TMPDIR="${'$'}{d}/.tmux" tmux has-session -t magpie 2> /dev/null || { echo "magpie stopped at once:"; tail -15 "${'$'}{d}/magpie.log"; exit 4; }
+        """.trimIndent()
+        fun failure(r: Pair<Int, String>) = r.second.ifBlank { "Termux could not start the gateway (exit code ${r.first})." }.trim()
+        val written = run(script, 30, webKey, LAUNCH) ?: return Termux.NO_ANSWER
+        if (written.first != 0) return failure(written)
+        termux.begin(arrayOf("$FOLDER/launch.sh"), "gateway")
+        val r = run(check, 30) ?: return Termux.NO_ANSWER
+        if (r.first != 0) return failure(r)
+        prefs.edit().putBoolean(KEY_HELD, true).apply()
         return null
     }
 
@@ -218,17 +230,33 @@ class MagpieSetup(context: Context, private val termux: Termux, private val scop
         private const val INSTALL_SEC = 30 * 60L
         private const val KEY_VERSION = "version"
         private const val KEY_ENABLED = "enabled"
+        /** The running gateway was started with [LAUNCH]. */
+        private const val KEY_HELD = "held"
+        private const val FOLDER = "/data/data/com.termux/files/home/.weiassist-magpie"
         const val NOT_SET_UP = "The AI gateway (magpie) is not installed yet: set it up in Settings → AI gateway."
         private val VERSION = Regex("""\d+\.\d+[0-9A-Za-z.+-]*""")
 
         /**
-         * Shell: start run.sh in the tmux session "magpie" (one there is replaced), and hold Termux's wake lock, so
-         * Android keeps Termux, and with it magpie, running.
+         * launch.sh: run.sh in the tmux session "magpie" (one there is replaced), under Termux's wake lock, so Android keeps
+         * Termux, and with it magpie, running. It stays as long as magpie does, as the parent of its tmux: ColorOS ends
+         * processes that have none (see [Termux.begin]).
          */
-        private fun launchMagpie() = "d=\"\${HOME}/.weiassist-magpie\"; export TMUX_TMPDIR=\"\${d}/.tmux\"; " +
-            "tmux kill-session -t magpie 2> /dev/null; tmux new-session -d -s magpie \"\${d}/run.sh\" && " +
-            // The mark Termux.PRELUDE's sync_lock goes by: it lets go of the lock once neither this nor a session's job runs.
-            "termux-wake-lock && mkdir -p \"\${HOME}/sessions\" && touch \"\${HOME}/sessions/.wakelock\""
+        internal val LAUNCH = """
+            #!$PREFIX/bin/bash
+            # Written by WeiAssist: the AI gateway (magpie), until it is turned off.
+            d="${'$'}{HOME}/.weiassist-magpie"; mkdir -p "${'$'}{d}/.tmux"; export TMUX_TMPDIR="${'$'}{d}/.tmux"
+            up() { tmux show-options -s exit-empty > /dev/null 2>&1; }
+            tmux kill-server 2> /dev/null
+            for i in ${'$'}(seq 30); do up || break; sleep 0.1; done
+            tmux -D > /dev/null 2>&1 &
+            for i in ${'$'}(seq 30); do up && break; sleep 0.1; done
+            tmux new-session -d -s magpie "${'$'}{d}/run.sh" || { kill ${'$'}!; exit 1; }
+            tmux set-option -s exit-empty on # the server, and with it this, ends with magpie's session
+            # The mark Termux.PRELUDE's sync_lock goes by: it lets go of the lock once neither this nor a session's job runs.
+            termux-wake-lock; mkdir -p "${'$'}{HOME}/sessions" && touch "${'$'}{HOME}/sessions/.wakelock"
+            touch "${'$'}{d}/launched"
+            wait
+        """.trimIndent()
 
         /** `running <name>`: is the script whose pid is in ~/.weiassist-magpie/<name>.pid still there? (Its shell is a bash.) */
         private const val RUNNING = "running() { p=\"\$(cat \"\${HOME}/.weiassist-magpie/\${1}.pid\" 2> /dev/null)\"; " +

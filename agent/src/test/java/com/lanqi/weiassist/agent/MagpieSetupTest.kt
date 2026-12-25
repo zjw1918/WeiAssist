@@ -25,4 +25,32 @@ class MagpieSetupTest {
         // An earlier run's code says nothing about the one running now.
         MagpieSetup.parse("installing=1\ncode=20\n--- log ---\n--- serve ---\n").let { assertTrue(it.installing); assertNull(it.failedCode) }
     }
+
+    /** With a real tmux where there is one: the launch script is the server's parent, and stays exactly as long as the gateway. */
+    @Test fun `the gateway's tmux has a parent, and both end with it`() {
+        val tmux = System.getenv("PATH").orEmpty().split(':').plus(listOf("/opt/homebrew/bin", "/usr/bin")).map { java.io.File(it, "tmux") }.firstOrNull { it.canExecute() }
+        org.junit.Assume.assumeNotNull(tmux)
+        val home = java.nio.file.Files.createTempDirectory(java.io.File("/tmp").toPath(), "wa").toFile()
+        val d = java.io.File(home, ".weiassist-magpie").apply { mkdirs() }
+        java.io.File(d, "run.sh").apply { writeText("#!/bin/sh\nexec sleep 60\n"); setExecutable(true) }
+        java.io.File(d, "launch.sh").writeText(MagpieSetup.LAUNCH + "\n")
+        fun sh(vararg c: String) = ProcessBuilder(*c).redirectErrorStream(true).apply {
+            environment().apply { put("HOME", home.path); put("PATH", "${tmux!!.parent}:/usr/bin:/bin"); remove("TMUX") }
+        }
+        fun tmux(vararg a: String) = sh("tmux", *a).apply { environment()["TMUX_TMPDIR"] = "$d/.tmux" }.start().run { inputStream.bufferedReader().readText().trim().also { waitFor() } }
+        val launch = sh("bash", "$d/launch.sh").start()
+        try {
+            val launched = java.io.File(d, "launched")
+            repeat(100) { if (!launched.exists()) Thread.sleep(100) }
+            assertTrue(launched.exists())
+            val server = tmux("display-message", "-p", "#{pid}")
+            fun ps(what: String, pid: String) = sh("ps", "-o", "$what=", "-p", pid).start().inputStream.bufferedReader().readText().trim()
+            assertTrue(ps("command", ps("ppid", server)).endsWith("$d/launch.sh"))
+            assertTrue(launch.isAlive)
+            tmux("kill-session", "-t", "magpie")
+            assertTrue(launch.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            tmux("kill-server"); launch.destroy(); home.deleteRecursively()
+        }
+    }
 }
