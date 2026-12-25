@@ -34,6 +34,8 @@ const usage = `usage: wei <command>
   wait NAME [--until STATE,…] [--timeout SECONDS]
   rename NAME NEWNAME
   close NAME                          end a pane and what runs in it
+  sleep NAME                          free an agent's memory; opening it or a message wakes it, in the same conversation
+  awake NAME [on|off]                 keep an agent from falling asleep when it has finished
   start                               start the server if it isn't running, and print how to reach it
   stop                                end every pane, and the server
   guide                               how agents work together here
@@ -133,6 +135,10 @@ func main() {
 					state = fmt.Sprintf("failed (%d)", p.Code)
 				case p.Stopped:
 					state = "stopped"
+				case p.Asleep:
+					state = "asleep"
+				case p.Waking:
+					state = "waking up"
 				case state == "":
 					state = "-"
 				}
@@ -233,6 +239,10 @@ func main() {
 		_, err = call(Request{Op: "rename", Pane: arg(1), Name: arg(2)})
 	case "close":
 		_, err = call(Request{Op: "close", From: me(), Pane: arg(1)})
+	case "sleep":
+		_, err = call(Request{Op: "sleep", From: me(), Pane: arg(1)})
+	case "awake":
+		_, err = call(Request{Op: "awake", Pane: arg(1), On: arg(2) != "off"})
 	case "guide":
 		_, err = os.Stdout.Write(guide)
 	case "stop":

@@ -105,6 +105,23 @@ tablet can show two side by side. If tmux becomes a limit, only `wei serve` has 
 | `idle` | the agent | nothing |
 | `unknown` | a program that never reports | its name only; never guessed as idle |
 
+### Asleep: finished agents use no memory
+
+A finished agent's program is of no use until somebody talks to it again, and holds 80–200 MB. As every agent's conversation is on
+disk, `wei` ends the program one minute after the agent has finished (`done` or `idle`). The pane stays in the list as **Asleep**, with its name, place, last
+message and, if the user hasn't seen the result, its **Done**. So the number of workspaces doesn't matter, only how many agents work at once.
+
+- **It wakes** in the same conversation when the user opens it, or when a message comes for it (delivered when it is ready). That is no news for the user.
+- **It stays awake** while somebody looks at it, while the user has something typed or a menu open there, while a message is on its way to it, and while it waits for an answer.
+- **What it left running counts too,** like a development server started with `&`: that would end with it. `wei` notes the agent's own processes when it begins to
+  work; anything else with the pane's mark (`WEI_PANE`) later keeps it awake, and `serve.log` says what. A server in a shell pane is not affected: shells never sleep.
+- **The user decides** in the pane's menu: **Put to sleep** now, or **Keep awake when finished**, for an agent that waits for a time or an event by itself, which `wei` can't see.
+- An agent whose conversation isn't known stays awake. What holds only for one run of the program, such as a permission given "for this session", is asked again.
+- The limits (4 agents when an agent starts them, 24 panes) count what is awake.
+
+On the Realme, 2026-12-24: seven finished agents went from 790 MB (500 in memory, 290 in swap) to none. Woken by a question, each of the four kinds still knew a word it had
+been told before; the answers came after 7 s (Pi), 13 s (Codex), 16 s (Antigravity) and 28 s (Claude Code).
+
 ## How agents work together
 
 Rex has no messages between agents: they type into each other's terminals and read the screen. Here `wei` puts a small
@@ -212,7 +229,7 @@ the checks to keep right, and fills a coding agent's context with screens. It st
 |---|---|
 | Android 12+ ends background child processes beyond 32 on the phone | Count them in phase 0. Offer the developer setting, or set it through the shell helper where the phone allows it |
 | HyperOS freezes Termux | A running Termux task and "No restrictions" for battery, as for dsh |
-| Memory: several agents, plus proot | A limit from the phone's memory; say which agent was ended and offer Resume |
+| Memory: several agents, plus proot | Finished agents sleep (above); one that Android ended can be started again |
 | proot is slower | Measure start and typing delay in phase 0 |
 
 **Going on after Termux was ended.** Workspaces, panes and conversation ids are saved, and each stopped pane offers **Start again**,

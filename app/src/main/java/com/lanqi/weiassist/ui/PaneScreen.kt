@@ -155,6 +155,17 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                                     onClick = { menu = false; scope.launch { workspaces.move(id, t.first().tab) } },
                                 )
                             }
+                            if (pane?.isAgent == true) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (pane.keepAwake) R.string.ws_let_sleep else R.string.ws_keep_awake)) },
+                                    onClick = { menu = false; scope.launch { workspaces.keepAwake(id, !pane.keepAwake) } },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.ws_sleep)) }, enabled = pane.state == PaneState.Done || pane.state == PaneState.Idle,
+                                    // Looking at it would wake it.
+                                    onClick = { menu = false; scope.launch { if (workspaces.sleep(id).isSuccess) close() } },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.ws_end), color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = { AppIcon(R.drawable.ic_stop, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; ending = true },
@@ -181,6 +192,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
             if (pane != null && pane.queued > 0) Text(
                 pluralStringResource(R.plurals.ws_queued, pane.queued, pane.queued) + " " + stringResource(
                     when {
+                        pane.asleep || pane.waking -> R.string.ws_queued_asleep
                         pane.typing -> R.string.ws_queued_typing
                         pane.menu -> R.string.ws_queued_menu
                         pane.state == PaneState.Blocked -> R.string.ws_queued_blocked
@@ -272,8 +284,8 @@ private fun PaneBox(vm: AppViewModel, p: Pane, terminals: MutableMap<String, Pan
             val status by terminal.connection.status.collectAsStateWithLifecycle()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView({ terminal.view }, Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 4.dp))
-                if (status == PaneConnection.Status.Connecting) Text(
-                    stringResource(R.string.ws_connecting), Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelMedium, color = Color.LightGray,
+                if (p.asleep || p.waking || status == PaneConnection.Status.Connecting) Text(
+                    stringResource(if (p.asleep || p.waking) R.string.ws_waking else R.string.ws_connecting), Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelMedium, color = Color.LightGray,
                 )
             }
         }

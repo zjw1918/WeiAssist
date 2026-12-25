@@ -209,6 +209,12 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     /** Start a pane that ended, where it was; an agent goes on with its conversation if it told wei how. */
     suspend fun again(pane: String): Result<Unit> = request(JSONObject().put("op", "again").put("pane", pane)).map { }
 
+    /** Free a finished agent's memory now. Opening it, or a message, wakes it in the same conversation. */
+    suspend fun sleep(pane: String): Result<Unit> = request(JSONObject().put("op", "sleep").put("pane", pane)).map { }
+
+    /** Whether an agent's program stays when it has finished. */
+    suspend fun keepAwake(pane: String, on: Boolean): Result<Unit> = request(JSONObject().put("op", "awake").put("pane", pane).put("on", on)).map { }
+
     /** Show a pane beside those of [tab], or in a tab of its own (empty). */
     suspend fun move(pane: String, tab: String): Result<Unit> = request(JSONObject().put("op", "move").put("pane", pane).put("tab", tab)).map { }
 

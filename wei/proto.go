@@ -13,7 +13,7 @@ import (
 )
 
 // apiRevision goes up when a request or answer changes. The app and wei are updated separately.
-const apiRevision = 2
+const apiRevision = 3
 
 // Request is the first line of every connection, as JSON. Over TCP it carries the token.
 type Request struct {
@@ -38,6 +38,7 @@ type Request struct {
 	Resume    []string `json:"resume,omitempty"`
 	Phone     bool     `json:"phone,omitempty"`   // with "events": this app takes what agents ask the phone
 	Message   int      `json:"message,omitempty"` // one of those
+	On        bool     `json:"on,omitempty"`      // with "awake"
 }
 
 // Workspace is a project: a folder and the panes that work in it.
@@ -63,6 +64,11 @@ type Pane struct {
 	Stopped bool `json:"stopped,omitempty"`
 	Exited  bool `json:"exited"` // its program failed; the window still shows what it printed
 	Code    int  `json:"code"`
+	// It had finished, so its program was ended to free the memory. Opening it or a message wakes it (sleep.go).
+	Asleep    bool     `json:"asleep,omitempty"`
+	KeepAwake bool     `json:"keepAwake,omitempty"` // the user wants its program to stay
+	Fresh     bool     `json:"fresh,omitempty"`     // it hasn't worked since its program started
+	Own       []string `json:"own,omitempty"`       // the agent's own processes, seen when it began to work
 
 	// Live, not saved.
 	Status
@@ -70,6 +76,7 @@ type Pane struct {
 	Seen   bool  `json:"seen"`            // the user has had the pane open since then
 	Queued int   `json:"queued"`          // messages that wait for it
 	Typing bool  `json:"typing"`          // …because the user has typed something and not sent it
+	Waking bool  `json:"waking"`          // its program starts again and hasn't said anything yet
 	Menu   bool  `json:"menu"`            // …because the user gave the agent a command, which may have opened a menu
 
 	draft      int       // about how many characters the user has typed and not sent
@@ -77,11 +84,15 @@ type Pane struct {
 	menu       time.Time // a menu may be open until then
 	forAgent   bool      // what it works on came from another agent: its end is no news for the user
 	delivering bool
-	asked      *Message // the question it was last given
-	turns      int      // state changes
+	asked      *Message  // the question it was last given
+	turns      int       // state changes
+	rests      time.Time // since when it could sleep
 }
 
 func (p *Pane) gone() bool { return p.Exited || p.Stopped }
+
+// alive: its program runs.
+func (p *Pane) alive() bool { return !p.gone() && !p.Asleep }
 
 // Answer is the server's line: to every request, and one more per change for op "events".
 type Answer struct {

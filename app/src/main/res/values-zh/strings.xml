@@ -683,7 +683,7 @@
     <string name="ws_folder_hint">不存在时会自动创建。</string>
     <string name="ws_start">启动</string>
     <string name="ws_empty">没有正在运行的终端</string>
-    <string name="ws_empty_hint">启动一个智能体或 Shell。离开后它会继续运行，也可以同时运行多个。</string>
+    <string name="ws_empty_hint">启动一个智能体或 Shell。离开后它会继续工作，也可以同时运行多个。完成任务的智能体会休眠，不占内存，打开即可唤醒。</string>
     <string name="ws_problem">工作区无法启动</string>
     <string name="ws_setup_termux">设置 Termux</string>
     <string name="ws_retry">重试</string>
@@ -693,6 +693,13 @@
     <string name="ws_failed">失败</string>
     <string name="ws_done">已完成</string>
     <string name="ws_working">工作中</string>
+    <string name="ws_asleep">休眠中</string>
+    <string name="ws_done_asleep">已完成 · 休眠中</string>
+    <string name="ws_waking">正在唤醒…</string>
+    <string name="ws_sleep">让它休眠</string>
+    <string name="ws_keep_awake">完成后保持运行</string>
+    <string name="ws_let_sleep">完成后允许休眠</string>
+    <string name="ws_queued_asleep">该智能体唤醒后送达。</string>
     <string name="ws_exited">已结束（%1$d）</string>
     <string name="ws_stop_title">结束所有终端？</string>
     <string name="ws_stop_text">其中的智能体和程序会立即停止，即使任务还没完成。文件会保留。</string>

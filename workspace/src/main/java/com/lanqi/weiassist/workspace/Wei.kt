@@ -25,7 +25,7 @@ class WeiException(message: String) : IOException(message)
 /** Requests to `wei serve` (wei/proto.go): a line of JSON each way, over loopback. */
 object Wei {
     /** The revision of wei's API this app speaks. */
-    const val REVISION = 2
+    const val REVISION = 3
     /** Whom agents ask for something in the phone's apps: [Message.to] of such a question. */
     const val PHONE = "phone"
     private const val CONNECT_MS = 2_000

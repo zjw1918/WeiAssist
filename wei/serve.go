@@ -40,6 +40,7 @@ type server struct {
 	messages    []*Message
 	lastMessage int
 	phones      int               // apps connected that take what agents ask the phone
+	runs        map[string]int    // the `wei run` connections of each pane
 	between     map[[2]string]int // messages between two panes since the user last typed to one of them
 }
 
@@ -72,7 +73,7 @@ func serve() error {
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("already running")
 	}
-	s := &server{viewers: map[*viewer]bool{}, subs: map[chan struct{}]bool{}, between: map[[2]string]int{}, quit: make(chan struct{})}
+	s := &server{viewers: map[*viewer]bool{}, subs: map[chan struct{}]bool{}, between: map[[2]string]int{}, runs: map[string]int{}, quit: make(chan struct{})}
 	var old saved
 	if b, err := os.ReadFile(statePath()); err == nil {
 		if err := json.Unmarshal(b, &old); err != nil {
@@ -83,7 +84,9 @@ func serve() error {
 	}
 	s.token, s.workspaces, s.panes, s.messages = old.Token, old.Workspaces, old.Panes, old.Messages
 	for _, p := range s.panes {
-		p.Status, p.Since, p.Queued, p.Typing = Status{}, 0, 0, false
+		if p.Queued, p.Typing, p.Waking = 0, false, false; !p.Asleep {
+			p.Status, p.Since = Status{}, 0
+		}
 		if s.workspace(p.Workspace) == nil {
 			p.Workspace = s.workspaceFor(p.Dir).ID
 		}
@@ -126,6 +129,8 @@ func serve() error {
 	s.mu.Unlock()
 	go s.accept(tcp, true)
 	go s.accept(unix, false)
+	go s.sleeper()
+	s.wakeForMessages()
 	log.Printf("wei %s serves port %d, %d panes", version, s.port, len(s.panes))
 	<-s.quit
 	return nil
@@ -185,6 +190,10 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.say(c, Answer{Pane: q.Pane}, s.close(q))
 	case "again":
 		s.say(c, Answer{Pane: q.Pane}, s.again(q.Pane))
+	case "sleep":
+		s.say(c, Answer{Pane: q.Pane}, s.sleepNow(q))
+	case "awake":
+		s.say(c, Answer{Pane: q.Pane}, s.keepAwake(q.Pane, q.On))
 	case "move":
 		s.say(c, Answer{Pane: q.Pane}, s.move(q.Pane, q.Tab))
 	case "workspace":
@@ -212,7 +221,7 @@ func (s *server) handle(c net.Conn, needToken bool) {
 	case "read":
 		text := ""
 		err := s.withPane(q.From, q.Pane, func(p *Pane) (err error) {
-			text, err = tmuxRead(p.ID, min(max(q.Lines, 1), 2000))
+			text, err = s.screen(p, min(max(q.Lines, 1), 2000))
 			return
 		})
 		s.say(c, Answer{Text: text}, err)
@@ -322,7 +331,7 @@ func (s *server) reconcile() { // locked
 	for _, p := range slices.Clone(s.panes) {
 		w, there := have[p.ID]
 		switch {
-		case p.Stopped:
+		case p.Stopped || p.Asleep:
 		case !there:
 			s.orphaned(p)
 			p.Stopped, p.Exited, p.Status, p.Since, p.Seen, p.draft = true, false, Status{}, time.Now().Unix(), true, 0
@@ -344,7 +353,7 @@ func (s *server) reconcile() { // locked
 
 // lockIfIdle lets the phone sleep again once no pane is left.
 func (s *server) lockIfIdle() { // locked
-	if !slices.ContainsFunc(s.panes, func(p *Pane) bool { return !p.Stopped }) {
+	if !slices.ContainsFunc(s.panes, func(p *Pane) bool { return p.alive() }) {
 		go syncLock()
 	}
 }
@@ -360,6 +369,7 @@ func (s *server) drop(p *Pane) { // locked
 	if !p.Stopped {
 		tmuxClose(p.ID)
 	}
+	_ = os.Remove(screenPath(p.ID))
 	s.panes = slices.DeleteFunc(s.panes, func(o *Pane) bool { return o == p })
 }
 
@@ -374,7 +384,8 @@ func (s *server) watched(id string) bool { // locked
 
 const (
 	maxAgents = 4  // alive at once, when an agent starts them; the user may start more
-	maxPanes  = 24 // of any kind
+	maxPanes  = 24 // of any kind, also alive
+	maxListed = 400
 )
 
 func (s *server) open(q Request) (string, error) {
@@ -400,7 +411,13 @@ func (s *server) open(q Request) (string, error) {
 			q.Dir = from.Dir
 		}
 	}
-	if len(s.panes) >= maxPanes {
+	alive := 0
+	for _, o := range s.panes {
+		if o.alive() {
+			alive++
+		}
+	}
+	if alive >= maxPanes || len(s.panes) >= maxListed {
 		return "", errors.New("too many panes are open; close some first")
 	}
 	if p.Parent != "" && p.agent() {
@@ -409,7 +426,7 @@ func (s *server) open(q Request) (string, error) {
 		}
 		n := 0
 		for _, o := range s.panes {
-			if o.agent() && !o.gone() {
+			if o.agent() && o.alive() {
 				n++
 			}
 		}
@@ -448,7 +465,7 @@ func (s *server) open(q Request) (string, error) {
 	}
 	s.panes = append(s.panes, p)
 	s.changed()
-	if len(s.panes) == 1 {
+	if alive == 0 {
 		go syncLock()
 	}
 	return p.ID, nil
@@ -483,16 +500,23 @@ func (s *server) launch(p *Pane, cols, rows int) error { // locked
 		cols, rows = 80, 24
 	}
 	p.Stopped, p.Exited, p.Code, p.Status, p.Since, p.Seen = false, false, 0, Status{}, time.Now().Unix(), true
+	p.Asleep, p.Fresh, p.Own, p.rests, p.draft, p.menu = false, true, nil, time.Time{}, 0, time.Time{}
 	return tmuxOpen(p.ID, p.Dir, cols, rows, append([]string{self, "run", p.ID, "--"}, args...))
 }
 
 // again starts a pane that ended, where it was: the agent continues its conversation when it said how.
 func (s *server) again(id string) error {
+	if err := s.wake(id, 0, 0); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.find(id)
 	if p == nil {
 		return errNoPane
+	}
+	if p.Waking {
+		return nil
 	}
 	if !p.gone() {
 		return errors.New("it is still running")
@@ -702,6 +726,8 @@ func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
 
 func (s *server) whyQueued(to *Pane) string { // locked
 	switch {
+	case to.Asleep || to.Waking:
+		return fmt.Sprintf("%s was asleep and is waking up; your message is delivered in a moment.", to.Name)
 	case to == phone:
 		return "The phone's assistant gets it in a moment."
 	case to.draft > 0:
@@ -853,11 +879,14 @@ func (s *server) events(c net.Conn, phone bool) {
 
 // report takes a pane's status for as long as its `wei run` lives.
 func (s *server) report(r *bufio.Reader, q Request) {
+	s.mu.Lock()
+	s.runs[q.Pane]++
+	s.mu.Unlock()
 	for {
 		if q.Status != nil {
 			s.mu.Lock()
 			// A dead pane says nothing: this can only be a late word from before.
-			if p := s.find(q.Pane); p != nil && !p.gone() {
+			if p := s.find(q.Pane); p != nil && p.alive() {
 				if args := resumeArgs(p.Type, q.Resume); len(q.Resume) > 0 && !slices.Equal(p.Resume, args) {
 					p.Resume = args
 					s.changed()
@@ -865,7 +894,8 @@ func (s *server) report(r *bufio.Reader, q Request) {
 				if before := p.State; p.Status != *q.Status {
 					p.Status = *q.Status
 					if p.State != before {
-						p.Since, p.Seen = time.Now().Unix(), s.watched(p.ID)
+						// What it says first after waking up is no news.
+						p.Since, p.Seen, p.Waking = time.Now().Unix(), s.watched(p.ID) || p.Waking, false
 						s.turned(p, before)
 					}
 					s.tell()
@@ -883,6 +913,11 @@ func (s *server) report(r *bufio.Reader, q Request) {
 		}
 		q.Status, q.Resume = next.Status, next.Resume
 	}
+	s.mu.Lock()
+	if s.runs[q.Pane]--; s.runs[q.Pane] <= 0 {
+		delete(s.runs, q.Pane)
+	}
+	s.mu.Unlock()
 	// It ended. tmux tells it too (the hook in tmuxOpen), unless the window was killed from outside.
 	select {
 	case <-s.quit:
@@ -913,10 +948,14 @@ func (v *viewer) end() {
 }
 
 func (s *server) attach(c net.Conn, r *bufio.Reader, q Request) {
+	if err := s.wake(q.Pane, q.Cols, q.Rows); err != nil {
+		_ = send(c, Answer{Error: err.Error()})
+		return
+	}
 	v := &viewer{pane: q.Pane, c: c}
 	s.mu.Lock()
 	p := s.find(q.Pane)
-	if p == nil || p.Stopped {
+	if p == nil || p.Stopped || p.Asleep {
 		s.mu.Unlock()
 		_ = send(c, Answer{Error: errNoPane.Error()})
 		return

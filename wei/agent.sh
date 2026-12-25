@@ -99,7 +99,7 @@ codex)
 		set -- -c 'sandbox_mode="danger-full-access"' -c 'approval_policy="never"' "$@"
 		say "Codex has full access: it runs commands and changes files in Termux without asking you."
 		say "To have it ask: /permissions in Codex, or approval_policy in ~/.codex/config.toml."
-		sleep "${WEI_HINT_SECONDS:-3}" # Codex takes the whole screen next
+		[[ " $* " = *" resume "* ]] || sleep "${WEI_HINT_SECONDS:-3}" # Codex takes the whole screen next
 	fi
 	set -- -c "developer_instructions=\"$about\"" "$@"
 	export SSL_CERT_FILE="${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}"

@@ -26,7 +26,7 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "serve", "run", "settle", "ask", "send", "reply", "spawn", "ls", "wait", "read", "close", "type":
+		case "serve", "run", "settle", "ask", "send", "reply", "spawn", "ls", "wait", "read", "close", "type", "sleep":
 			main()
 			return
 		case "fake-agent":
@@ -940,6 +940,137 @@ func TestCodexAccess(t *testing.T) {
 			if strings.Contains(out, s) {
 				t.Errorf("config %q: %s in\n%s", config, s, out)
 			}
+		}
+	}
+}
+
+// resumable is an agent that has worked and can go on with its conversation.
+func (f *fixture) resumable(name string) string {
+	f.t.Helper()
+	self, _ := os.Executable()
+	a, err := call(Request{Op: "new", Type: "pi", Name: name, Dir: "/tmp", Cmd: []string{self, "fake-agent"}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.wait(a.Pane, "idle")
+	f.typed(a.Pane, "resumable "+name+"-1")
+	f.until("it is listed", func() bool { return len(f.pane(a.Pane).Resume) > 0 })
+	return a.Pane
+}
+
+func windows() int { m, _ := tmuxWindows(); return len(m) }
+
+func TestAFinishedAgentSleepsAndAMessageWakesIt(t *testing.T) {
+	t.Setenv("WEI_SLEEP_SECONDS", "1")
+	f := begin(t)
+	bob := f.resumable("bob")
+	f.typed(bob, "working")
+	f.wait(bob, "working")
+	time.Sleep(1600 * time.Millisecond)
+	if f.pane(bob).Asleep {
+		t.Fatal("it was working")
+	}
+	f.typed(bob, "done")
+	f.until("it sleeps", func() bool { return f.pane(bob).Asleep })
+	p := f.pane(bob)
+	if p.State != "done" || p.Seen || p.Stopped || p.Exited || !slices.Equal(p.Resume, []string{"--session", "bob-1"}) {
+		t.Errorf("%+v", p)
+	}
+	f.until("its program is gone", func() bool { return windows() == 0 })
+	if a, err := call(Request{Op: "read", Pane: bob, Lines: 1}); err != nil || a.Text != "now done" {
+		t.Error(a.Text, err)
+	}
+	if a, err := call(Request{Op: "wait", Pane: bob, Until: []string{"done"}, Wait: 1}); err != nil || a.Text != "done" {
+		t.Error(a.Text, err)
+	}
+	// Asked, it wakes, answers, and sleeps again; and that is no news for the user.
+	a, err := call(Request{Op: "ask", Pane: bob, Text: "[message x\nhello\nwei reply", Wait: 8})
+	if err != nil || a.Text != "answer to hello" {
+		t.Fatal(a.Text, err)
+	}
+	f.until("it sleeps again", func() bool { return f.pane(bob).Asleep })
+}
+
+func TestOpeningWakes(t *testing.T) {
+	f := begin(t)
+	bob := f.resumable("bob")
+	f.typed(bob, "done")
+	f.wait(bob, "done")
+	if _, err := call(Request{Op: "sleep", Pane: bob}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.watch(bob, 80, 24)
+	v.sees(t, "ready")
+	f.wait(bob, "idle")
+	if p := f.pane(bob); p.Asleep || p.Waking || !p.Seen {
+		t.Errorf("%+v", p)
+	}
+}
+
+func TestWhoStaysAwake(t *testing.T) {
+	t.Setenv("WEI_SLEEP_SECONDS", "1")
+	f := begin(t)
+	kept, seen, asking, plain, slow := f.resumable("kept"), f.resumable("seen"), f.resumable("asking"), f.agent("plain"), f.agent("slow")
+	if _, err := call(Request{Op: "awake", Pane: kept, On: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.watch(seen, 80, 24).sees(t, "ready")
+	f.typed(slow, "working")
+	f.wait(slow, "working")
+	if _, err := call(Request{Op: "ask", From: asking, Pane: slow, Text: "?"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	for id, why := range map[string]string{kept: "the user wants it awake", seen: "the user looks at it", asking: "it waits for an answer", plain: "nobody knows how it goes on"} {
+		if f.pane(id).Asleep {
+			t.Error("asleep, though", why)
+		}
+	}
+	for id, ok := range map[string]bool{slow: false, plain: false, asking: true} {
+		if _, err := call(Request{Op: "sleep", Pane: id}); (err == nil) != ok {
+			t.Error(f.pane(id), err)
+		}
+	}
+	if _, err := call(Request{Op: "awake", Pane: kept}); err != nil {
+		t.Fatal(err)
+	}
+	f.until("it sleeps after all", func() bool { return f.pane(kept).Asleep })
+}
+
+func TestSleepingOutlivesTheServer(t *testing.T) {
+	f := begin(t)
+	bob := f.resumable("bob")
+	f.typed(bob, "done")
+	f.wait(bob, "done")
+	if _, err := call(Request{Op: "sleep", Pane: bob}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = call(Request{Op: "quit"})
+	f.until("the old one is gone", func() bool { _, err := call(Request{Op: "hello"}); return err != nil })
+	f.until("a new server", func() bool { _, err := start(); return err == nil })
+	if p := f.pane(bob); !p.Asleep || p.State != "done" || p.Stopped {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := call(Request{Op: "again", Pane: bob}); err != nil {
+		t.Fatal(err)
+	}
+	f.wait(bob, "idle")
+}
+
+func TestStrangers(t *testing.T) {
+	own := []string{"claude --resume 1", "proot x"}
+	if got := strangers(own, []string{"proot x", "claude --resume 1", "claude --resume 1"}); got != nil {
+		t.Error(got)
+	}
+	if got := strangers([]string{"/x/codex/bin/codex -c a", "/usr/bin/node pi"}, []string{"/x/codex/bin/codex-host", "/usr/bin/python3 -m http.server"}); !slices.Equal(got, []string{"/usr/bin/python3 -m http.server"}) {
+		t.Error(got)
+	}
+	if got := strangers(own, []string{"claude --resume 1", "node server.js"}); !slices.Equal(got, []string{"node server.js"}) {
+		t.Error(got)
+	}
+	for p, want := range map[*Pane]bool{{Fresh: true}: false, {}: true, {ID: "none", Own: []string{"?"}}: false} {
+		if (p.leftRunning() != "") != want {
+			t.Errorf("%+v", p)
 		}
 	}
 }

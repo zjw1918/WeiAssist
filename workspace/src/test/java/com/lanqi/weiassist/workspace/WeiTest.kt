@@ -69,6 +69,15 @@ class WeiTest {
         assertEquals(Snapshot(), Snapshot.parse(JSONObject("{}"))) // all is empty at first
     }
 
+    @Test fun anAsleepAgentKeepsItsNews() {
+        val (a, b) = Snapshot.parse(JSONObject("""{"panes":[{"id":"a","type":"pi","state":"done","seen":false,"asleep":true},
+            {"id":"b","type":"pi","seen":true,"waking":true,"keepAwake":true}]}""")).panes
+        assertEquals(true, a.asleep)
+        assertEquals(Pane.Need.Done, a.need) // finished, and the user hasn't seen it
+        assertEquals(listOf(false, true, true), listOf(b.asleep, b.waking, b.keepAwake))
+        assertEquals(Pane.Need.Nothing, b.need)
+    }
+
     @Test fun newsIsToldOnceAndTakenBack() {
         val news = PaneNews()
         fun pane(s: PaneState, since: Long, seen: Boolean = false) = listOf(Pane("p", "p", "claude", "/", state = s, since = since, seen = seen))

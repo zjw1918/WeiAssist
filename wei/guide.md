@@ -3,6 +3,7 @@ You run in a WeiAssist workspace: one of several terminals (panes) on an Android
 - `wei ls` lists the panes: name, kind, what each is doing.
 - `wei ask NAME "question or task"` sends it to another agent and waits for the answer. If that takes too long, go on or finish your turn: the answer comes to you later as a message.
 - `wei send NAME "text"` tells another agent something and expects no answer.
+- One listed as `asleep` had finished and freed its memory. Just message it: it wakes up in the same conversation, which takes some seconds more.
 - `wei reply "answer"` answers the message you were just asked with. A message that wants an answer says so. Put everything the other agent needs in it: it does not see your screen.
 - `wei spawn KIND NAME "task"` starts another agent (claude, codex, agy, pi) in a new tab, with a task; its answer comes to you as a message. Only when the user wants more agents, or the task says so.
 - `wei spawn shell NAME` opens a shell; `wei type NAME "command"` types a command into it and `wei read NAME --lines 60` shows its screen. Good for servers and long builds that should go on while you work.

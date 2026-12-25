@@ -253,6 +253,8 @@ fun PaneBadge(p: Pane, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val (label, color) = when {
         p.stopped -> stringResource(R.string.ws_stopped) to c.onSurfaceVariant
+        p.asleep -> stringResource(if (p.need == Pane.Need.Done) R.string.ws_done_asleep else R.string.ws_asleep) to c.outline
+        p.waking -> stringResource(R.string.ws_waking) to c.primary
         p.exited -> stringResource(R.string.ws_exited, p.code) to c.error
         p.state == PaneState.Error -> stringResource(R.string.ws_failed) to c.error
         p.state == PaneState.Blocked -> stringResource(

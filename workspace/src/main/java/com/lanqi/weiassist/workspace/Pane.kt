@@ -31,6 +31,12 @@ data class Pane(
     val code: Int = 0,
     /** Android or Termux ended it, not the user: it can be started again where it was. */
     val stopped: Boolean = false,
+    /** It had finished, so its program was ended to free the memory. Opening it, or a message, wakes it in the same conversation. */
+    val asleep: Boolean = false,
+    /** It is being started again after that. */
+    val waking: Boolean = false,
+    /** The user wants its program to stay when it has finished. */
+    val keepAwake: Boolean = false,
     /** Messages that wait for it, and why: the user typed something there and didn't send it, or may have a [menu] open. */
     val queued: Int = 0,
     val typing: Boolean = false,
@@ -65,7 +71,8 @@ data class Pane(
             },
             kind = o.optString("kind"), msg = o.optString("msg"), since = o.optLong("since"),
             seen = o.optBoolean("seen", true), exited = o.optBoolean("exited"), code = o.optInt("code"),
-            stopped = o.optBoolean("stopped"), queued = o.optInt("queued"), typing = o.optBoolean("typing"), menu = o.optBoolean("menu"),
+            stopped = o.optBoolean("stopped"), asleep = o.optBoolean("asleep"), waking = o.optBoolean("waking"), keepAwake = o.optBoolean("keepAwake"),
+            queued = o.optInt("queued"), typing = o.optBoolean("typing"), menu = o.optBoolean("menu"),
         )
     }
 }

@@ -135,6 +135,9 @@ func (s *server) post(kind string, from, to *Pane, text string) (*Message, error
 		s.messages = slices.Delete(s.messages, 0, n)
 	}
 	s.changed()
+	if to.Asleep {
+		go s.wakeFor(to.ID)
+	}
 	s.deliver(to)
 	return m, nil
 }
@@ -149,7 +152,7 @@ func pairOf(a, b string) [2]string {
 // deliver types the pane's next message, if it can take one now. Never into a question the agent asks the user (the
 // message could answer it) or a menu the user has open, nor behind something the user has typed and not sent.
 func (s *server) deliver(p *Pane) { // locked
-	if p == phone || p.gone() || p.delivering || p.draft > 0 || p.inMenu() || p.State != "idle" && p.State != "done" {
+	if p == phone || !p.alive() || p.delivering || p.draft > 0 || p.inMenu() || p.State != "idle" && p.State != "done" {
 		return
 	}
 	i := slices.IndexFunc(s.messages, func(m *Message) bool { return m.To == p.ID && m.State == "queued" })
@@ -248,6 +251,9 @@ func (s *server) reply(p *Pane, text string) error { // locked
 func (s *server) turned(p *Pane, before string) { // locked
 	p.turns++
 	if p.State == "working" {
+		if p.Fresh {
+			p.Fresh, p.Own = false, family(p.ID) // before it starts anything
+		}
 		p.draft, p.menu = 0, time.Time{}
 	} else if p.State == "done" && p.forAgent {
 		p.Seen = true

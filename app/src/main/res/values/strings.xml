@@ -691,7 +691,7 @@
     <string name="ws_folder_hint">Made if it isn\'t there.</string>
     <string name="ws_start">Start</string>
     <string name="ws_empty">Nothing is running</string>
-    <string name="ws_empty_hint">Start an agent or a shell. It keeps running when you leave, and you can have several at once.</string>
+    <string name="ws_empty_hint">Start an agent or a shell. It works on when you leave, and you can have several at once. An agent that has finished sleeps and uses no memory until you open it.</string>
     <string name="ws_problem">Workspaces can\'t start</string>
     <string name="ws_setup_termux">Set up Termux</string>
     <string name="ws_retry">Try again</string>
@@ -701,6 +701,13 @@
     <string name="ws_failed">Failed</string>
     <string name="ws_done">Done</string>
     <string name="ws_working">Working</string>
+    <string name="ws_asleep">Asleep</string>
+    <string name="ws_done_asleep">Done · asleep</string>
+    <string name="ws_waking">Waking up…</string>
+    <string name="ws_sleep">Put to sleep</string>
+    <string name="ws_keep_awake">Keep awake when finished</string>
+    <string name="ws_let_sleep">Let it sleep when finished</string>
+    <string name="ws_queued_asleep">It is delivered when the agent has woken up.</string>
     <string name="ws_exited">Ended (%1$d)</string>
     <string name="ws_stop_title">End every terminal?</string>
     <string name="ws_stop_text">The agents and programs in them stop now, also in the middle of a task. Their files stay.</string>
