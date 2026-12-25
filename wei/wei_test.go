@@ -201,7 +201,7 @@ func begin(t *testing.T) *fixture {
 func (f *fixture) agent(name string) string {
 	f.t.Helper()
 	self, _ := os.Executable()
-	a, err := call(Request{Op: "new", Type: "fake", Name: name, Dir: "/tmp", Cmd: []string{self, "fake-agent"}})
+	a, err := call(Request{Op: "new", Type: "fake", Name: name, Dir: "~/work", Cmd: []string{self, "fake-agent"}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestEndings(t *testing.T) {
 	if f.pane(closed) != nil || f.pane(other).State != "idle" {
 		t.Error("wrong panes ended")
 	}
-	if a, _ := call(Request{Op: "new", Type: "fake", Cmd: []string{"/no/such/program"}}); a.Pane == "" {
+	if a, _ := call(Request{Op: "new", Type: "fake", Dir: "~/work", Cmd: []string{"/no/such/program"}}); a.Pane == "" {
 		t.Error("no pane to say what is wrong")
 	} else {
 		f.until("it says 127", func() bool { p := f.pane(a.Pane); return p != nil && p.Exited && p.Code == 127 })
@@ -753,8 +753,8 @@ func TestWorkspacesAndTabs(t *testing.T) {
 	if one.Dir != dir || one.Tab != two.Tab || inside.Workspace != w.Workspace || inside.Tab == one.Tab || elsewhere.Workspace == w.Workspace {
 		t.Errorf("%+v %+v %+v %+v", one, two, inside, elsewhere)
 	}
-	if h := open(Request{Dir: "~"}); open(Request{Dir: "~/other"}).Workspace == h.Workspace || f.pane(h.ID).Workspace != h.Workspace {
-		t.Error("a project in the home folder got no workspace of its own")
+	if a, b := open(Request{Dir: "~/a"}), open(Request{Dir: "~/b"}); a.Workspace == b.Workspace {
+		t.Error("projects in the home folder got no workspace of their own")
 	}
 	if _, err := call(Request{Op: "move", Pane: two.ID}); err != nil || f.pane(two.ID).Tab == one.Tab {
 		t.Error("still together", err)
@@ -768,6 +768,133 @@ func TestWorkspacesAndTabs(t *testing.T) {
 	a, _ := call(Request{Op: "ls"})
 	if len(a.Panes) != 3 || len(a.Workspaces) != 3 || !fileExists(dir) {
 		t.Errorf("%+v", a)
+	}
+}
+
+func TestHomeIsNoWorkspace(t *testing.T) {
+	begin(t)
+	h := os.Getenv("HOME")
+	if err := os.Symlink(h, filepath.Join(h, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "~", "~/", "~/.", "~/x/..", h, h + "/", filepath.Dir(h), "/", "~/link"} {
+		if _, err := call(Request{Op: "new", Type: "fake", Dir: dir, Cmd: []string{"/bin/cat"}}); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("a pane in %q: %v", dir, err)
+		}
+		if _, err := call(Request{Op: "workspace", Dir: dir}); err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("a workspace of %q: %v", dir, err)
+		}
+	}
+	if a, _ := call(Request{Op: "ls"}); len(a.Workspaces) != 0 {
+		t.Errorf("%+v", a.Workspaces)
+	}
+}
+
+func TestDeletingAWorkspacesFiles(t *testing.T) {
+	f := begin(t)
+	h := os.Getenv("HOME")
+	put := func(path string) string {
+		t.Helper()
+		path = filepath.Join(h, path)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("x"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	workspace := func(dir string) string {
+		t.Helper()
+		a, err := call(Request{Op: "workspace", Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Workspace
+	}
+	remove := func(id string) error {
+		_, err := call(Request{Op: "workspace-close", Workspace: id, Files: true})
+		return err
+	}
+
+	// Its files go, also when something runs there and with folders that can't be written to; what a link points at stays.
+	put("app/src/main.go")
+	put("app/cache/mod/x")
+	precious := put("precious/photo")
+	if err := errors.Join(os.Symlink(filepath.Dir(precious), filepath.Join(h, "app/link")), os.Chmod(filepath.Join(h, "app/cache/mod"), 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	app := workspace("~/app")
+	a, err := call(Request{Op: "new", Workspace: app, Type: "x", Cmd: []string{"/bin/sh", "-c", "while :; do echo x > late; sleep 0.01; done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.until("it writes", func() bool { return fileExists(filepath.Join(h, "app/late")) })
+	if _, err := call(Request{Op: "workspace-close", Workspace: app, Files: true, From: a.Pane}); err == nil || f.pane(a.Pane) == nil {
+		t.Error("a pane deleted files", err)
+	}
+	if err := remove(app); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(filepath.Join(h, "app")) || f.pane(a.Pane) != nil {
+		t.Error("it is still there")
+	}
+	f.until("the trash is empty", func() bool { left, _ := os.ReadDir(trash()); return len(left) == 0 })
+	if !fileExists(precious) {
+		t.Fatal("it followed a link")
+	}
+
+	// What it must refuse, and then nothing has ended.
+	for _, file := range []string{"sessions/s1/notes", ".config/x", "whole/part/x", "used/x"} {
+		put(file)
+	}
+	outside := filepath.Join(home(), "outside")
+	if err := errors.Join(os.Mkdir(outside, 0o700), os.Symlink(outside, filepath.Join(h, "away"))); err != nil {
+		t.Fatal(err)
+	}
+	var checks []func()
+	for dir, why := range map[string]string{
+		outside: keepsPlace, "~/away": keepsPlace, "~/sessions": keepsPlace, "~/.config": keepsPlace,
+		"~/whole": keepsShared, "~/whole/part": keepsShared, "~/used": keepsShared, "~/free": "",
+	} {
+		id := workspace(dir)
+		if dir == "~/used" { // by a pane of another one
+			if _, err := call(Request{Op: "new", Workspace: workspace("~/user"), Dir: dir, Type: "x", Cmd: []string{"/bin/cat"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		checks = append(checks, func() {
+			a, _ := call(Request{Op: "ls"})
+			i := slices.IndexFunc(a.Workspaces, func(w Workspace) bool { return w.ID == id })
+			if i < 0 || a.Workspaces[i].Keeps != why {
+				t.Errorf("%s: %+v, not %q", dir, a.Workspaces, why)
+				return
+			}
+			if why == "" {
+				return
+			}
+			if err := remove(id); err == nil {
+				t.Errorf("%s was deleted", dir)
+			}
+			if a, _ := call(Request{Op: "ls"}); !slices.ContainsFunc(a.Workspaces, func(w Workspace) bool { return w.ID == id }) {
+				t.Errorf("%s was refused, and closed all the same", dir)
+			}
+		})
+	}
+	for _, check := range checks { // once all of them are there
+		check()
+	}
+}
+
+func TestADeletedFolderThatIsGoneIsFine(t *testing.T) {
+	begin(t)
+	w, err := call(Request{Op: "workspace", Dir: "~/gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(os.Getenv("HOME"), "gone"))
+	if _, err := call(Request{Op: "workspace-close", Workspace: w.Workspace, Files: true}); err != nil {
+		t.Error(err)
+	}
+	if a, _ := call(Request{Op: "ls"}); len(a.Workspaces) != 0 {
+		t.Error("it is still listed")
 	}
 }
 
@@ -824,7 +951,7 @@ func TestResumeIsTheProgramsOwnWord(t *testing.T) {
 func TestTheListKnowsHowToContinue(t *testing.T) {
 	f := begin(t)
 	self, _ := os.Executable()
-	a, err := call(Request{Op: "new", Type: "pi", Name: "pia", Cmd: []string{self, "fake-agent"}})
+	a, err := call(Request{Op: "new", Type: "pi", Name: "pia", Dir: "~/work", Cmd: []string{self, "fake-agent"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,7 +1036,7 @@ func TestWhoMayAsk(t *testing.T) {
 
 func TestSessionMarksDontReachPanes(t *testing.T) {
 	f := begin(t)
-	a, err := call(Request{Op: "new", Type: "x", Cmd: []string{"/bin/sh", "-c", "env; exec cat"}})
+	a, err := call(Request{Op: "new", Type: "x", Dir: "~/work", Cmd: []string{"/bin/sh", "-c", "env; exec cat"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -977,7 +1104,7 @@ func TestCodexAccess(t *testing.T) {
 func (f *fixture) resumable(name string) string {
 	f.t.Helper()
 	self, _ := os.Executable()
-	a, err := call(Request{Op: "new", Type: "pi", Name: name, Dir: "/tmp", Cmd: []string{self, "fake-agent"}})
+	a, err := call(Request{Op: "new", Type: "pi", Name: name, Dir: "~/work", Cmd: []string{self, "fake-agent"}})
 	if err != nil {
 		f.t.Fatal(err)
 	}

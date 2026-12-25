@@ -4,7 +4,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A project: a folder, and the panes that work in it. */
-data class Workspace(val id: String, val name: String, val dir: String)
+data class Workspace(val id: String, val name: String, val dir: String, val files: Files = Files.Deletable) {
+    /**
+     * Whether its folder can be deleted with it. Not when another workspace uses it too ([Shared]), or when it is no project
+     * folder in the home folder ([Elsewhere]); [Gone]: there is none.
+     */
+    enum class Files { Deletable, Shared, Elsewhere, Gone }
+
+    companion object {
+        fun parse(o: JSONObject) = Workspace(
+            id = o.getString("id"), name = o.optString("name"), dir = o.optString("dir"),
+            files = when (o.optString("keeps")) { "" -> Files.Deletable; "shared" -> Files.Shared; "gone" -> Files.Gone; else -> Files.Elsewhere },
+        )
+    }
+}
 
 /** What one agent (or the user: [from] is empty) told another. */
 data class Message(
@@ -63,7 +76,7 @@ data class Snapshot(
 
     companion object {
         fun parse(o: JSONObject) = Snapshot(
-            workspaces = o.optJSONArray("workspaces").map { Workspace(it.getString("id"), it.optString("name"), it.optString("dir")) },
+            workspaces = o.optJSONArray("workspaces").map(Workspace::parse),
             panes = o.optJSONArray("panes").map(Pane::parse),
             messages = o.optJSONArray("messages").map(Message::parse),
             agents = o.optJSONObject("agents")?.let { a -> a.keys().asSequence().associateWith { a.optBoolean(it) } }.orEmpty(),

@@ -79,7 +79,8 @@ fun WorkspacesTab(vm: AppViewModel) {
     var setup by rememberSaveable { mutableStateOf(false) }
     var messages by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
-    var closing by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var notDeleted by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val termux = vm.termux
     if (setup && termux != null) {
@@ -119,7 +120,7 @@ fun WorkspacesTab(vm: AppViewModel) {
             else LazyColumn(Modifier.fillMaxSize().padding(inner), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 items(s.now.workspaces, key = { it.id }, contentType = { "workspace" }) { w ->
                     Column(Modifier.animateItem()) {
-                        SectionHeader(w.name) { WorkspaceActions(w, onAdd = { adding = w.id }, onRename = { renaming = w.id }, onClose = { closing = w.id }) }
+                        SectionHeader(w.name) { WorkspaceActions(w, onAdd = { adding = w.id }, onRename = { renaming = w.id }, onDelete = { deleting = w.id }) }
                         Group {
                             val tabs = s.now.tabs(w.id)
                             if (tabs.isEmpty()) Row(
@@ -148,15 +149,47 @@ fun WorkspacesTab(vm: AppViewModel) {
     now?.workspaces?.firstOrNull { it.id == renaming }?.let { w ->
         NameDialog(w.name, { renaming = null }) { scope.launch { vm.workspaces?.renameWorkspace(w.id, it) } }
     }
-    now?.workspaces?.firstOrNull { it.id == closing }?.let { w ->
-        ConfirmDialog(stringResource(R.string.ws_close_title, w.name), stringResource(R.string.ws_close_text), stringResource(R.string.ws_close), { closing = null }) {
-            scope.launch { vm.workspaces?.closeWorkspace(w.id) }
+    now?.workspaces?.firstOrNull { it.id == deleting }?.let { w ->
+        DeleteWorkspaceDialog(w, { deleting = null }) { files ->
+            scope.launch { vm.workspaces?.deleteWorkspace(w.id, files)?.onFailure { notDeleted = it.message ?: it.toString() } }
         }
+    }
+    notDeleted?.let { why ->
+        AlertDialog(
+            onDismissRequest = { notDeleted = null }, title = { Text(stringResource(R.string.ws_delete_failed)) }, text = { Text(why) },
+            confirmButton = { TextButton(onClick = { notDeleted = null }) { Text(stringResource(android.R.string.ok)) } },
+        )
     }
 }
 
+/** Its files are deleted only if the user says so here, each time: they may be a project they still work on. */
 @Composable
-private fun WorkspaceActions(w: Workspace, onAdd: () -> Unit, onRename: () -> Unit, onClose: () -> Unit) {
+private fun DeleteWorkspaceDialog(w: Workspace, onDismiss: () -> Unit, onDelete: (files: Boolean) -> Unit) {
+    var files by rememberSaveable(w.id) { mutableStateOf(false) }
+    val deletable = w.files == Workspace.Files.Deletable
+    val dir = w.dir.short()
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(stringResource(R.string.ws_delete_title, w.name)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.ws_delete_text))
+                when (w.files) {
+                    Workspace.Files.Deletable -> DeleteFilesRow(
+                        files, stringResource(R.string.ws_delete_files), stringResource(if (files) R.string.ws_delete_files_on else R.string.ws_delete_files_off, dir),
+                    ) { files = it }
+                    Workspace.Files.Shared -> Text(stringResource(R.string.ws_delete_shared, dir), Modifier.padding(top = 12.dp))
+                    Workspace.Files.Elsewhere -> Text(stringResource(R.string.ws_delete_elsewhere, dir), Modifier.padding(top = 12.dp))
+                    Workspace.Files.Gone -> Unit
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDismiss(); onDelete(deletable && files) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun WorkspaceActions(w: Workspace, onAdd: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     IconButton(onClick = onAdd, Modifier.size(36.dp)) { AppIcon(R.drawable.ic_add, stringResource(R.string.ws_new_in, w.name), Modifier.size(20.dp)) }
     Box {
@@ -164,8 +197,8 @@ private fun WorkspaceActions(w: Workspace, onAdd: () -> Unit, onRename: () -> Un
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { AppIcon(R.drawable.ic_edit, null) }, onClick = { menu = false; onRename() })
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.ws_close), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { AppIcon(R.drawable.ic_stop, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onClose() },
+                text = { Text(stringResource(R.string.ws_delete), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { AppIcon(R.drawable.ic_delete, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete() },
             )
         }
     }
@@ -188,6 +221,9 @@ internal fun NameDialog(old: String, onDismiss: () -> Unit, onSave: (String) -> 
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
+
+/** The home folder can't be a workspace: everything is in it, so it is no project, and could never be deleted. */
+private fun isHome(dir: String) = dir.trim().trimEnd('/').let { it.isEmpty() || it == "~" || it == TERMUX_HOME }
 
 internal fun String.short() = replace(TERMUX_HOME, "~")
 
@@ -324,7 +360,7 @@ internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, ta
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Button(
-                enabled = !busy && !(type == "agy" && now.agents[type] == false), modifier = Modifier.align(Alignment.End),
+                enabled = !busy && !(type == "agy" && now.agents[type] == false) && (where.isNotEmpty() || !isHome(dir)), modifier = Modifier.align(Alignment.End),
                 onClick = {
                     busy = true; error = null
                     scope.launch {

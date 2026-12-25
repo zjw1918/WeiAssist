@@ -283,6 +283,13 @@ the queue rules above one by one, `blocked` first.
   it well. It has to work while WeiAssist and Termux are both alive; if Android ends them, that is fine. So no work on
   sleep, a locked screen or surviving the system.
 
+- **Deleting a workspace asks about its files** (2026-12-24): a checkbox, off each time, as for conversations. Only the user
+  can, in the app; `wei` has no command for it. The folder is moved to `~/.weiassist-os/trash` at once and emptied from there,
+  after its programs have ended. `wei` refuses, before anything ends, a folder outside the home folder or reached through a
+  link, hidden folders, `~/sessions`, `~/storage`, and one that shares files with another workspace.
+- **The home folder can't be a workspace** (2026-12-24), nor one that holds it: everything is in it, so it could never be
+  deleted. One from before stays usable until it is deleted, and its files stay.
+
 ## Phase 0: the phone trial
 
 On the Realme RMX2121 (Android 12, 8 GB), from 2026-12-24. Everything is in `~/.weiassist-os` in Termux and

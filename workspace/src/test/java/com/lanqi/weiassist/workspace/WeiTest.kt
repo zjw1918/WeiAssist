@@ -69,6 +69,15 @@ class WeiTest {
         assertEquals(Snapshot(), Snapshot.parse(JSONObject("{}"))) // all is empty at first
     }
 
+    @Test fun knowsWhichFoldersCanBeDeleted() {
+        val all = Snapshot.parse(JSONObject("""{"workspaces":[{"id":"a","dir":"/h/a"},{"id":"b","keeps":"shared"},{"id":"c","keeps":"place"},
+            {"id":"d","keeps":"gone"},{"id":"e","keeps":"a later reason"}]}""")).workspaces
+        assertEquals(
+            listOf(Workspace.Files.Deletable, Workspace.Files.Shared, Workspace.Files.Elsewhere, Workspace.Files.Gone, Workspace.Files.Elsewhere),
+            all.map { it.files },
+        )
+    }
+
     @Test fun anAsleepAgentKeepsItsNews() {
         val (a, b) = Snapshot.parse(JSONObject("""{"panes":[{"id":"a","type":"pi","state":"done","seen":false,"asleep":true},
             {"id":"b","type":"pi","seen":true,"waking":true,"keepAwake":true}]}""")).panes

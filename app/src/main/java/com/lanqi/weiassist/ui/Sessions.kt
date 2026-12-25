@@ -472,25 +472,28 @@ private fun DeleteDialog(
         text = {
             Column {
                 Text(text)
-                if (termuxFiles) Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp).clip(MaterialTheme.shapes.small).clickable { files = !files },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(files, onCheckedChange = { files = it })
-                    Column(Modifier.padding(end = 8.dp)) {
-                        Text(stringResource(if (many) R.string.delete_termux_files_many else R.string.delete_termux_files), style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            stringResource(if (files) R.string.delete_termux_files_on else R.string.delete_termux_files_off),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (files) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                if (termuxFiles) DeleteFilesRow(
+                    files, stringResource(if (many) R.string.delete_termux_files_many else R.string.delete_termux_files),
+                    stringResource(if (files) R.string.delete_termux_files_on else R.string.delete_termux_files_off),
+                ) { files = it }
             }
         },
         confirmButton = { TextButton(onClick = { onDismiss(); onDelete(termuxFiles && files) }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/** The checkbox to delete files too, with what that means for them ([hint]): in red once it is on. */
+@Composable
+internal fun DeleteFilesRow(on: Boolean, label: String, hint: String, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(top = 12.dp).clip(MaterialTheme.shapes.small).clickable { onChange(!on) },
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Checkbox(on, onCheckedChange = onChange)
+    Column(Modifier.padding(end = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = if (on) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 // ---- one session ----------------------------------------------------------------------------------

@@ -220,8 +220,9 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
 
     suspend fun renameWorkspace(id: String, name: String): Result<Unit> = request(JSONObject().put("op", "workspace").put("workspace", id).put("name", name)).map { }
 
-    /** End a workspace's panes and take it off the list. Its folder stays. */
-    suspend fun closeWorkspace(id: String): Result<Unit> = request(JSONObject().put("op", "workspace-close").put("workspace", id)).map { }
+    /** End a workspace's panes and take it off the list; with [files], delete its folder too, for good. */
+    suspend fun deleteWorkspace(id: String, files: Boolean): Result<Unit> =
+        request(JSONObject().put("op", "workspace-close").put("workspace", id).put("files", files)).map { }
 
     suspend fun rename(pane: String, name: String): Result<Unit> = request(JSONObject().put("op", "rename").put("pane", pane).put("name", name)).map { }
 

@@ -650,9 +650,15 @@
     <string name="ws_messages_of">Messages of %1$s</string>
     <string name="ws_no_messages">None yet. Ask one agent to talk to another by its name, for example “ask bob to review this”.</string>
     <string name="ws_none_here">Nothing is running here.</string>
-    <string name="ws_close">Close workspace</string>
-    <string name="ws_close_title">Close %1$s?</string>
-    <string name="ws_close_text">The agents and programs in it stop now. Its folder and files stay.</string>
+    <string name="ws_delete">Delete workspace</string>
+    <string name="ws_delete_title">Delete %1$s?</string>
+    <string name="ws_delete_text">The agents and programs in it stop now, and it leaves this list.</string>
+    <string name="ws_delete_files">Also delete its folder and files</string>
+    <string name="ws_delete_files_off">%1$s stays in Termux.</string>
+    <string name="ws_delete_files_on">%1$s and everything in it is deleted for good.</string>
+    <string name="ws_delete_shared">Its folder %1$s stays, because it shares files with another workspace.</string>
+    <string name="ws_delete_elsewhere">Its folder %1$s stays. WeiAssist only deletes project folders inside Termux\'s home folder.</string>
+    <string name="ws_delete_failed">Couldn\'t delete it</string>
     <string name="ws_ubuntu">Ubuntu shell</string>
     <string name="ws_started_by">started by %1$s</string>
     <string name="ws_stopped">Stopped</string>
@@ -688,7 +694,7 @@
     <string name="ws_shell">Shell</string>
     <string name="ws_name">Name (optional)</string>
     <string name="ws_folder">Folder in Termux</string>
-    <string name="ws_folder_hint">Made if it isn\'t there.</string>
+    <string name="ws_folder_hint">A folder for this project, such as ~/my-app. Made if it isn\'t there.</string>
     <string name="ws_start">Start</string>
     <string name="ws_empty">Nothing is running</string>
     <string name="ws_empty_hint">Start an agent or a shell. It works on when you leave, and you can have several at once. An agent that has finished sleeps and uses no memory until you open it.</string>

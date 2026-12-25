@@ -130,6 +130,7 @@ func serve() error {
 	go s.accept(tcp, true)
 	go s.accept(unix, false)
 	go s.sleeper()
+	go emptyTrash()
 	s.wakeForMessages()
 	log.Printf("wei %s serves port %d, %d panes", version, s.port, len(s.panes))
 	<-s.quit
@@ -200,7 +201,7 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		id, err := s.setWorkspace(q)
 		s.say(c, Answer{Workspace: id}, err)
 	case "workspace-close":
-		s.say(c, Answer{Workspace: q.Workspace}, s.closeWorkspace(q.Workspace))
+		s.say(c, Answer{Workspace: q.Workspace}, s.closeWorkspace(q))
 	case "ask", "send":
 		s.ask(c, r, q)
 	case "phone-take", "phone-answer":
@@ -269,7 +270,9 @@ func (s *server) find(id string) *Pane { // locked
 func (s *server) snapshot() Answer { // locked
 	a := Answer{Revision: apiRevision, Panes: []Pane{}}
 	for _, w := range s.workspaces {
-		a.Workspaces = append(a.Workspaces, *w)
+		o := *w
+		o.Keeps = s.keeps(w)
+		a.Workspaces = append(a.Workspaces, o)
 	}
 	for _, p := range s.panes {
 		p.Queued = 0
@@ -446,6 +449,9 @@ func (s *server) open(q Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if w == nil && holdsHome(dir) {
+		return "", errHome
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -606,6 +612,9 @@ func (s *server) setWorkspace(q Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if holdsHome(dir) {
+		return "", errHome
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -616,25 +625,6 @@ func (s *server) setWorkspace(q Request) (string, error) {
 	s.workspaces = append(s.workspaces, w)
 	s.changed()
 	return w.ID, nil
-}
-
-// closeWorkspace ends its panes and forgets it. Its folder stays.
-func (s *server) closeWorkspace(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w := s.workspace(id)
-	if w == nil {
-		return errors.New("there is no such workspace")
-	}
-	for _, p := range slices.Clone(s.panes) {
-		if p.Workspace == id {
-			s.drop(p)
-		}
-	}
-	s.workspaces = slices.DeleteFunc(s.workspaces, func(o *Workspace) bool { return o == w })
-	s.changed()
-	s.lockIfIdle()
-	return nil
 }
 
 // lookup finds a pane by id, or by name: in the workspace of pane from first.

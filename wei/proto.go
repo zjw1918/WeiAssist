@@ -13,7 +13,7 @@ import (
 )
 
 // apiRevision goes up when a request or answer changes. The app and wei are updated separately.
-const apiRevision = 3
+const apiRevision = 4
 
 // Request is the first line of every connection, as JSON. Over TCP it carries the token.
 type Request struct {
@@ -39,6 +39,7 @@ type Request struct {
 	Phone     bool     `json:"phone,omitempty"`   // with "events": this app takes what agents ask the phone
 	Message   int      `json:"message,omitempty"` // one of those
 	On        bool     `json:"on,omitempty"`      // with "awake"
+	Files     bool     `json:"files,omitempty"`   // with "workspace-close": delete its folder too
 }
 
 // Workspace is a project: a folder and the panes that work in it.
@@ -46,6 +47,8 @@ type Workspace struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Dir  string `json:"dir"`
+	// In a snapshot: why its folder can't be deleted with it (keepsPlace…); empty: it can.
+	Keeps string `json:"keeps,omitempty"`
 }
 
 // Pane is one terminal. ID never changes. Panes with the same Tab are shown together.
