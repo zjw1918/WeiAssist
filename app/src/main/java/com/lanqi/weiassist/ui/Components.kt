@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -22,12 +23,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +40,14 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.SessionStatus
@@ -54,8 +60,11 @@ fun AppIcon(@DrawableRes id: Int, contentDescription: String?, modifier: Modifie
 /** The small label above a group of rows. */
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier, trailing: (@Composable RowScope.() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(start = 4.dp, top = 20.dp, bottom = 8.dp).heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         trailing?.invoke(this)
     }
 }
@@ -69,7 +78,7 @@ fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-fun GroupDivider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+fun GroupDivider() = HorizontalDivider(Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
 /** A settings-style row: optional icon, title and description, something on the end. */
 @Composable
@@ -78,32 +87,42 @@ fun GroupRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     @DrawableRes icon: Int? = null,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: (() -> Unit)? = null,
     descriptionColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            AppIcon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
+            AppIcon(icon, null, Modifier.size(18.dp), tint = iconTint)
+            Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = descriptionColor) }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = descriptionColor) }
         }
         if (trailing != null) {
             Spacer(Modifier.width(12.dp))
-            trailing()
+            // A switch laid out at its touch size would make its row taller than the others; touches still reach that far.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, trailing)
         }
     }
 }
 
+/** Material's switch at three quarters of its size (which it doesn't let one choose): the full one towers over a [GroupRow]'s text. */
+@Composable
+fun SmallSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(modifier.size(39.dp, 24.dp), contentAlignment = Alignment.Center) {
+        Switch(checked, onCheckedChange, Modifier.requiredSize(52.dp, 32.dp).scale(0.75f), enabled = enabled)
+    }
+}
+
 /** Padding for free content (text, buttons) inside a [Group]. */
-val GroupContentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+val GroupContentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
 
 /**
  * A session's status as a dot and a word; nothing while it is idle. [swim]: while it works, the app's fish swims

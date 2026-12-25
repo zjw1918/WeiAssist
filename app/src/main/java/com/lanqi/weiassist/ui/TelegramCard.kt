@@ -16,7 +16,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +53,7 @@ fun TelegramSection(vm: AppViewModel) {
         if (!s.configured) Connect(vm) else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(s.bot?.let { "@$it" } ?: stringResource(R.string.telegram_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(s.bot?.let { "@$it" } ?: stringResource(R.string.telegram_title), style = MaterialTheme.typography.titleSmall)
                     val (text, bad) = when {
                         s.error != null -> s.error.orEmpty() to true
                         !s.enabled -> stringResource(R.string.telegram_off) to false
@@ -64,19 +63,19 @@ fun TelegramSection(vm: AppViewModel) {
                             is Link.Retrying -> stringResource(R.string.telegram_retrying, l.problem) to true
                         }
                     }
-                    Text(text, style = MaterialTheme.typography.bodyMedium, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = s.enabled, onCheckedChange = vm::telegramEnabled)
+                SmallSwitch(checked = s.enabled, onCheckedChange = vm::telegramEnabled)
             }
 
             Text(stringResource(R.string.telegram_access), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
             AccessChoice(s.access, vm::telegramAccess)
 
             Text(stringResource(R.string.telegram_accounts), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-            if (s.owners.isEmpty()) Text(stringResource(R.string.telegram_no_accounts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (s.owners.isEmpty()) Text(stringResource(R.string.telegram_no_accounts), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             s.owners.forEach { o ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(o.name.ifBlank { o.id }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(o.name.ifBlank { o.id }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     TextButton(onClick = { vm.removeTelegramOwner(o.id) }) { Text(stringResource(R.string.telegram_remove_account)) }
                 }
             }
@@ -108,7 +107,7 @@ private fun AccessChoice(current: Gateway.Access, onChoose: (Gateway.Access) -> 
             ) {
                 RadioButton(selected = a == current, onClick = null, modifier = Modifier.padding(end = 12.dp, top = 2.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
                     Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -128,8 +127,8 @@ private fun Connect(vm: AppViewModel) {
         busy = true; error = null
         scope.launch { error = vm.connectTelegram(token); busy = false; if (error == null) token = "" }
     }
-    Text(stringResource(R.string.telegram_why), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(stringResource(R.string.telegram_steps), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.telegram_why), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(R.string.telegram_steps), style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(
         token, { token = it; error = null }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text(stringResource(R.string.telegram_token)) },
@@ -149,7 +148,7 @@ private fun Connect(vm: AppViewModel) {
 @Composable
 private fun Pairing(p: Gateway.Pairing, bot: String?, vm: AppViewModel) {
     val ctx = LocalContext.current
-    Text(stringResource(R.string.telegram_pair_how, bot.orEmpty()), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.telegram_pair_how, bot.orEmpty()), style = MaterialTheme.typography.bodySmall)
     SelectionContainer {
         Text(p.code, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
     }

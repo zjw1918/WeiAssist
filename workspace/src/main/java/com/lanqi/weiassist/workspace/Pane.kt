@@ -41,7 +41,7 @@ data class Pane(
 
     enum class Need { You, Failed, Done, Working, Nothing }
 
-    /** What the list groups by. A failed or finished pane the user has looked at needs nothing more. */
+    /** What it wants of the user. A failed or finished pane the user has looked at needs nothing more. */
     val need: Need get() = when {
         stopped -> Need.Nothing
         exited || state == PaneState.Error -> if (seen && !exited) Need.Nothing else Need.Failed

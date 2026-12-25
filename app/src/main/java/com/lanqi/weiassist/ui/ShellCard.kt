@@ -46,8 +46,8 @@ fun ShellSection() {
             ShellState.Starting -> stringResource(R.string.shell_starting) to null
             is ShellState.Running -> stringResource(R.string.shell_running, if (s.uid == 0) "root" else if (s.uid == 2000) "shell" else s.uid.toString()) to null
         }
-        Text(status, style = MaterialTheme.typography.bodyLarge)
-        detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text(status, style = MaterialTheme.typography.titleSmall)
+        detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (state) {
                 ShellState.NotPaired -> FilledTonalButton(onClick = { PairingService.begin(ctx) }) { Text(stringResource(R.string.shell_set_up)) }

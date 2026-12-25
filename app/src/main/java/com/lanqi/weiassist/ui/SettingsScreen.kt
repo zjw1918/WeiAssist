@@ -15,7 +15,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -82,11 +81,11 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
             TopAppBar(
                 title = { Text(stringResource(R.string.tab_settings)) },
                 actions = { ScanQrButton() },
-                scrollBehavior = bar,
+                scrollBehavior = bar, expandedHeight = 48.dp,
             )
         },
     ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
             val accessibilityOn by vm.accessibilityOn.collectAsStateWithLifecycle()
             SectionHeader(stringResource(R.string.section_phone))
             Group {
@@ -101,13 +100,13 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
                 GroupRow(
                     title = stringResource(R.string.show_live_screens), description = stringResource(R.string.show_live_screens_hint),
                     onClick = { vm.showPreviews(!vm.showPreviews) },
-                    trailing = { Switch(checked = vm.showPreviews, onCheckedChange = vm::showPreviews) },
+                    trailing = { SmallSwitch(checked = vm.showPreviews, onCheckedChange = vm::showPreviews) },
                 )
                 GroupDivider()
                 GroupRow(
                     title = stringResource(R.string.web_fetch_local), description = stringResource(R.string.web_fetch_local_hint),
                     onClick = { vm.webFetchLocal(!vm.webFetchLocal) },
-                    trailing = { Switch(checked = vm.webFetchLocal, onCheckedChange = vm::webFetchLocal) },
+                    trailing = { SmallSwitch(checked = vm.webFetchLocal, onCheckedChange = vm::webFetchLocal) },
                 )
             }
 
@@ -149,7 +148,7 @@ fun SettingsTab(vm: AppViewModel, s: AgentState) {
                 Group {
                     GroupRow(
                         title = stringResource(R.string.dev_mock), onClick = { vm.setMock(!vm.useMock) },
-                        trailing = { Switch(checked = vm.useMock, onCheckedChange = vm::setMock) },
+                        trailing = { SmallSwitch(checked = vm.useMock, onCheckedChange = vm::setMock) },
                     )
                 }
             }
@@ -226,7 +225,7 @@ private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> U
     }
     if (default == AGY_ENGINE) Text(
         stringResource(R.string.engine_agy_in_use), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
     )
     val hasDsh = engines.any { it.id == DSH }
     val hasAgy = all.any { it.id == AGY_ENGINE }
@@ -249,7 +248,7 @@ private fun EngineSection(vm: AppViewModel, s: AgentState, openDshSetup: () -> U
     }
     Text(
         stringResource(R.string.engine_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
     )
 }
 
@@ -286,6 +285,6 @@ private fun LinuxSection(termux: com.lanqi.weiassist.agent.Termux, openSetup: ()
     // Not set up (known: Termux missing or not allowed, or its check failed); nothing while it is being checked.
     if (!local.sendable || inspection?.ready == false) Text(
         stringResource(R.string.termux_limited_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
     )
 }

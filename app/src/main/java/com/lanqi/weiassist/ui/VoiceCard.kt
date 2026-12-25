@@ -65,10 +65,10 @@ fun VoiceSection(voice: VoiceSettings) {
                     Health.Unreachable -> stringResource(R.string.voice_unreachable)
                 }
             },
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleSmall,
             color = if (invalid || health == Health.Other || health == Health.Unreachable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
-        Text(stringResource(R.string.voice_why), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.voice_why), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             field, { field = it; invalid = false }, modifier = Modifier.fillMaxWidth(), singleLine = true,
             label = { Text(stringResource(R.string.voice_address)) },
@@ -90,7 +90,7 @@ fun VoiceSection(voice: VoiceSettings) {
                 }
             }
         }) { Text(stringResource(R.string.voice_save_test)) }
-        Text(stringResource(R.string.voice_language), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.voice_language), style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VoiceLanguage.entries.forEach { option ->
                 FilterChip(

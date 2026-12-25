@@ -5,22 +5,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lanqi.weiassist.R
 import com.lanqi.weiassist.agent.ModelInfo
@@ -38,46 +41,56 @@ private fun ModelInfo.detail(): String {
     return id + ctx + img
 }
 
-/** Model list and thinking levels both come from Pi: only what this sign-in can use, only what the model supports. */
+/**
+ * Model list and thinking levels both come from Pi: only what this sign-in can use, only what the model supports.
+ * The rows of a [Group]; how many models there are is said above it ([modelsTitle]).
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ModelPicker(
-    models: List<ModelInfo>, selected: ModelInfo?, thinkingLevel: String,
-    onModel: (String) -> Unit, onThinking: (String) -> Unit, subscription: Boolean,
-) {
+fun ModelPicker(models: List<ModelInfo>, selected: ModelInfo?, thinkingLevel: String, onModel: (String) -> Unit, onThinking: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
-            OutlinedTextField(
-                value = selected?.name ?: stringResource(R.string.choose_model), onValueChange = {}, readOnly = true,
-                label = { Text(stringResource(if (subscription) R.string.models_subscription else R.string.models_count, models.size)) },
-                supportingText = { selected?.let { Text(it.detail()) } },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-            )
-            ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                models.forEach { m ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(m.name)
-                                Text(m.detail(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        onClick = { onModel(m.id); open = false },
-                    )
-                }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        GroupRow(
+            title = selected?.name ?: stringResource(R.string.choose_model), description = selected?.detail(),
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+            trailing = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+        )
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            models.forEach { m ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(m.name)
+                            Text(m.detail(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    onClick = { onModel(m.id); open = false },
+                )
             }
         }
-        val levels = selected?.thinkingLevels.orEmpty()
-        if (levels.size > 1) {
-            Text(stringResource(R.string.thinking), style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                levels.forEach { lv ->
-                    FilterChip(selected = lv == thinkingLevel, onClick = { onThinking(lv) }, label = { Text(LEVEL_LABEL[lv]?.let { stringResource(it) } ?: lv) })
+    }
+    val levels = selected?.thinkingLevels.orEmpty()
+    if (levels.size > 1) {
+        GroupDivider()
+        Column(Modifier.fillMaxWidth().padding(GroupContentPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.thinking), style = MaterialTheme.typography.titleSmall)
+            // Laid out at the size they are drawn, so that the usual four fit beside each other; touches still reach further.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    levels.forEach { lv ->
+                        FilterChip(selected = lv == thinkingLevel, onClick = { onThinking(lv) }, label = { Text(LEVEL_LABEL[lv]?.let { stringResource(it) } ?: lv) })
+                    }
                 }
             }
             Text(stringResource(R.string.thinking_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** The heading above a [ModelPicker]. [subscription]: the models are those of a ChatGPT plan. */
+@Composable
+fun modelsTitle(count: Int, subscription: Boolean = false): String = when {
+    count == 0 -> stringResource(R.string.section_model)
+    subscription -> stringResource(R.string.models_subscription, count)
+    else -> stringResource(R.string.models_count, count)
 }

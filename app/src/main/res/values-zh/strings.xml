@@ -639,7 +639,6 @@
     <string name="ws_turn_off">关闭</string>
     <string name="ws_new">新建智能体或 Shell</string>
     <string name="ws_new_in">添加到 %1$s</string>
-    <string name="ws_for_you">待你查看</string>
     <string name="ws_messages">智能体之间的消息</string>
     <string name="ws_messages_of">%1$s 的消息</string>
     <string name="ws_no_messages">还没有消息。让一个智能体按名字联系另一个即可，例如“请 bob 审查一下”。</string>

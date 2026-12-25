@@ -17,7 +17,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -144,7 +143,7 @@ fun GatewaySetupScreen(vm: AppViewModel, termux: Termux, setup: MagpieSetup, onC
                         } },
                         trailing = {
                             if (switching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Switch(checked = enabled, onCheckedChange = null)
+                            else SmallSwitch(checked = enabled, onCheckedChange = null)
                         },
                     )
                 }

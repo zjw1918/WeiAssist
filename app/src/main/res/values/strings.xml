@@ -646,7 +646,6 @@
     <string name="ws_turn_off">Turn off</string>
     <string name="ws_new">New agent or shell</string>
     <string name="ws_new_in">Add to %1$s</string>
-    <string name="ws_for_you">For you</string>
     <string name="ws_messages">Messages between agents</string>
     <string name="ws_messages_of">Messages of %1$s</string>
     <string name="ws_no_messages">None yet. Ask one agent to talk to another by its name, for example “ask bob to review this”.</string>

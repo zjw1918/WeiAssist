@@ -55,7 +55,7 @@ fun GatewaySection(vm: AppViewModel, openSetup: () -> Unit) {
     }
     Text(
         stringResource(R.string.gateway_why), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
     )
 }
 

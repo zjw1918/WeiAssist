@@ -172,19 +172,19 @@ fun TermuxSteps(termux: Termux, local: TermuxLocal, problem: String?, asking: Bo
 /** One step: what it is, whether it's done, and what to do about it ([actions]). */
 @Composable
 fun Step(title: String, state: StepState, detail: String? = null, actions: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 2.dp).size(22.dp), contentAlignment = Alignment.Center) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             when (state) {
-                StepState.Done -> AppIcon(R.drawable.ic_check_circle, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-                StepState.Failed -> AppIcon(R.drawable.ic_cancel, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error)
-                StepState.Running -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                StepState.Pending -> Box(Modifier.size(18.dp).border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                StepState.Done -> AppIcon(R.drawable.ic_check_circle, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                StepState.Failed -> AppIcon(R.drawable.ic_cancel, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                StepState.Running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                StepState.Pending -> Box(Modifier.size(16.dp).border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (state == StepState.Pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = if (state == StepState.Pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             actions()
         }
     }

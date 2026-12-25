@@ -42,7 +42,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -60,7 +59,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +75,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,7 +111,6 @@ fun SessionsTab(vm: AppViewModel, list: LazyListState) {
     val toggle = { id: String -> picked = if (id in selected) selected.minus(id).toList() else selected.toList() + id }
     var deleteSelected by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = selecting) { picked = emptyList() }
-    val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -119,7 +118,7 @@ fun SessionsTab(vm: AppViewModel, list: LazyListState) {
         contentWindowInsets = WindowInsets(0),
         topBar = {
             if (selecting) TopAppBar(
-                title = { Text(pluralStringResource(R.plurals.selected_count, selected.size, selected.size)) }, scrollBehavior = bar,
+                title = { Text(pluralStringResource(R.plurals.selected_count, selected.size, selected.size)) }, scrollBehavior = bar, expandedHeight = 48.dp,
                 navigationIcon = { IconButton(onClick = { picked = emptyList() }) { AppIcon(R.drawable.ic_cancel, stringResource(R.string.exit_selection)) } },
                 actions = {
                     val all = selected.size == sessions.size
@@ -131,20 +130,17 @@ fun SessionsTab(vm: AppViewModel, list: LazyListState) {
                     }
                 },
             ) else TopAppBar(
-                title = { Text(stringResource(R.string.tab_sessions)) }, scrollBehavior = bar,
-                actions = { if (busy.size > 1) TextButton(onClick = vm::stopAll) { Text(stringResource(R.string.stop_all)) } },
-            )
-        },
-        floatingActionButton = {
-            if (!selecting) ExtendedFloatingActionButton(
-                onClick = { newSession = true }, expanded = atTop,
-                icon = { AppIcon(R.drawable.ic_add, null) }, text = { Text(stringResource(R.string.new_session)) },
+                title = { Text(stringResource(R.string.tab_sessions)) }, scrollBehavior = bar, expandedHeight = 48.dp,
+                actions = {
+                    if (busy.size > 1) TextButton(onClick = vm::stopAll) { Text(stringResource(R.string.stop_all)) }
+                    IconButton(onClick = { newSession = true }) { AppIcon(R.drawable.ic_add, stringResource(R.string.new_session)) }
+                },
             )
         },
     ) { inner ->
         LazyColumn(
             Modifier.fillMaxSize().padding(inner).imePadding(), state = list,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
         ) {
             item(key = "supervisor", contentType = "supervisor") { SupervisorCard(vm, supervisor) }
             item(key = "live", contentType = "live") { LiveStrip(vm, groups.byCreation) } // thumbnails never move
@@ -152,7 +148,7 @@ fun SessionsTab(vm: AppViewModel, list: LazyListState) {
             items(busy, key = { it.id }, contentType = { "session" }) { SessionRow(it, vm, if (selecting) it.id in selected else null, toggle, Modifier.animateItem()) }
             if (rest.isNotEmpty()) item(key = "h-rest", contentType = "header") { SectionHeader(stringResource(R.string.sessions_recent)) }
             items(rest, key = { it.id }, contentType = { "session" }) { SessionRow(it, vm, if (selecting) it.id in selected else null, toggle, Modifier.animateItem()) }
-            if (sessions.isEmpty()) item(key = "empty", contentType = "empty") { EmptySessions() }
+            if (sessions.isEmpty()) item(key = "empty", contentType = "empty") { EmptySessions { newSession = true } }
         }
     }
     if (newSession) NewSessionSheet(vm) { newSession = false }
@@ -176,7 +172,7 @@ private class SessionGroups(all: List<SessionSummary>) {
 }
 
 @Composable
-private fun EmptySessions() {
+private fun EmptySessions(onNew: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
             AppIcon(R.drawable.ic_forum, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
@@ -188,6 +184,8 @@ private fun EmptySessions() {
             stringResource(R.string.sessions_empty), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onNew) { Text(stringResource(R.string.new_session)) }
     }
 }
 
@@ -196,16 +194,16 @@ private fun EmptySessions() {
  */
 @Composable
 private fun SupervisorCard(vm: AppViewModel, s: SessionSummary?) {
-    Surface(Modifier.fillMaxWidth().padding(top = 4.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                     .then(if (s != null) Modifier.clickable { vm.open(s.id) } else Modifier).padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppIcon(R.drawable.ic_sparkle, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text(stringResource(R.string.supervisor), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                AppIcon(R.drawable.ic_sparkle, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.supervisor), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 if (s != null) {
                     StatusBadge(s.status)
                     AppIcon(R.drawable.ic_chevron_right, stringResource(R.string.open), Modifier.padding(start = 4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -214,7 +212,7 @@ private fun SupervisorCard(vm: AppViewModel, s: SessionSummary?) {
             Text(
                 s?.preview?.takeIf { it.isNotBlank() }?.let { remember(it) { plainLine(it) } }
                     ?: stringResource(R.string.supervisor_hint),
-                style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 color = if (s?.error == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             DictationBar(vm.dictation, DictationTarget.Supervisor)
@@ -241,7 +239,7 @@ private fun LiveStrip(vm: AppViewModel, sessions: List<SessionSummary>) {
     if (shown.isEmpty()) return
     Column {
         SectionHeader(stringResource(R.string.live_screens) + if (vm.showPreviews) "" else " · ${shown.size}") {
-            TextButton(onClick = { vm.showPreviews(!vm.showPreviews) }) { Text(stringResource(if (vm.showPreviews) R.string.hide else R.string.show)) }
+            TextButton(onClick = { vm.showPreviews(!vm.showPreviews) }, Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Text(stringResource(if (vm.showPreviews) R.string.hide else R.string.show)) }
         }
         if (!vm.showPreviews) return@Column
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -321,6 +319,7 @@ private fun NewSessionSheet(vm: AppViewModel, onDismiss: () -> Unit) {
 
 /**
  * One conversation in the list. Tap to open; long-press to select, rename or delete.
+ * Two lines: what it is, then its state and latest words; the controls stand beside both.
  * While the list is selecting ([selected] not null), a tap or long-press toggles it instead.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -330,7 +329,7 @@ private fun SessionRow(s: SessionSummary, vm: AppViewModel, selected: Boolean?, 
     var rename by rememberSaveable { mutableStateOf(false) }
     var delete by rememberSaveable { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
-    Box(modifier.padding(vertical = 2.dp)) {
+    Box(modifier.padding(vertical = 1.dp)) {
         Row(
             Modifier.fillMaxWidth().clip(shape)
                 .background(
@@ -344,42 +343,45 @@ private fun SessionRow(s: SessionSummary, vm: AppViewModel, selected: Boolean?, 
                     onClick = { if (selected != null) onToggle(s.id) else vm.open(s.id) },
                     onLongClick = { if (selected != null) onToggle(s.id) else menu = true },
                 )
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top,
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (selected != null) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Checkbox(selected, onCheckedChange = { onToggle(s.id) }) }
+            if (selected != null) Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Checkbox(selected, onCheckedChange = { onToggle(s.id) }) }
             else KindAvatar(s.phone)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.title.ifBlank { stringResource(R.string.untitled) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(
-                        DateUtils.getRelativeTimeSpanString(s.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString(),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                // Previews saved before answers were rendered as Markdown still have its markers.
-                if (s.preview.isNotBlank()) Text(
-                    remember(s.preview) { plainLine(s.preview) }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    color = if (s.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Spacer(Modifier.width(12.dp))
+            val c = MaterialTheme.colorScheme
+            Column(Modifier.weight(1f)) {
+                val title = s.title.ifBlank { stringResource(R.string.untitled) }
                 val where = listOfNotNull(
                     // Which AI engine runs it, once there is a choice.
                     if (vm.engines.size > 1) vm.engineShortName(s.core) else null,
                     if (s.channel == "telegram") stringResource(R.string.kind_telegram) else null, s.app,
-                ).joinToString(" · ").ifEmpty { null }
-                if (s.status != SessionStatus.Idle || where != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    StatusBadge(s.status)
-                    // Weighted, so it gets only the room the controls leave (unweighted, a long app name took it all
-                    // and squeezed Continue into a column one letter wide).
-                    if (where != null) Text(
-                        (if (s.status != SessionStatus.Idle) " · " else "") + where, style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    ) else Spacer(Modifier.weight(1f))
-                    if (selected == null) SessionControls(s, vm)
+                ).joinToString(" · ")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // One text, so that a narrow screen cuts where it runs before its title.
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(MaterialTheme.typography.titleSmall.toSpanStyle()) { append(title) }
+                            if (where.isNotEmpty()) withStyle(MaterialTheme.typography.bodySmall.toSpanStyle().copy(color = c.onSurfaceVariant)) { append("  $where") }
+                        },
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    // One at work was always updated just now.
+                    if (s.status != SessionStatus.Running && s.status != SessionStatus.Queued) Text(
+                        DateUtils.getRelativeTimeSpanString(s.updatedAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString(),
+                        style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                if (s.status != SessionStatus.Idle || s.preview.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusBadge(s.status, Modifier.padding(end = 8.dp))
+                    // Previews saved before answers were rendered as Markdown still have its markers.
+                    if (s.preview.isNotBlank()) Text(
+                        remember(s.preview) { plainLine(s.preview) }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.error) c.error else c.onSurfaceVariant,
+                    )
                 }
             }
+            if (selected == null) SessionControls(s, vm)
         }
         // Composed only once asked for: a menu per row is work every row would do while it scrolls in.
         if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
@@ -399,12 +401,12 @@ private fun SessionRow(s: SessionSummary, vm: AppViewModel, selected: Boolean?, 
 private fun KindAvatar(phone: Boolean) {
     val c = MaterialTheme.colorScheme
     Box(
-        Modifier.size(40.dp).background(if (phone) c.tertiaryContainer else c.secondaryContainer, CircleShape),
+        Modifier.size(28.dp).background(if (phone) c.tertiaryContainer else c.secondaryContainer, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         AppIcon(
             if (phone) R.drawable.ic_phone else R.drawable.ic_chat, stringResource(if (phone) R.string.kind_phone else R.string.kind_chat),
-            Modifier.size(20.dp), tint = if (phone) c.onTertiaryContainer else c.onSecondaryContainer,
+            Modifier.size(16.dp), tint = if (phone) c.onTertiaryContainer else c.onSecondaryContainer,
         )
     }
 }

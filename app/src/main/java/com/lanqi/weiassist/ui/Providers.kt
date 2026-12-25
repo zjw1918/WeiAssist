@@ -63,9 +63,9 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_providers)) }, actions = { ScanQrButton() }, scrollBehavior = bar) },
+        topBar = { TopAppBar(title = { Text(stringResource(R.string.tab_providers)) }, actions = { ScanQrButton() }, scrollBehavior = bar, expandedHeight = 48.dp) },
     ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
             val provider = s.provider
             // Antigravity: its own account and models, and the engine of new sessions while it is the source.
             val agySetup = vm.agySetup?.takeIf { vm.engines.any { it.id == AGY_ENGINE } }
@@ -134,22 +134,16 @@ fun ProvidersTab(vm: AppViewModel, s: AgentState) {
             }
             s.signIn.error?.let {
                 Text(stringResource(R.string.last_error, it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp))
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp))
             }
             }
 
-            SectionHeader(stringResource(R.string.section_model))
-            Group {
-                Column(Modifier.padding(GroupContentPadding)) {
-                    ModelPicker(
-                        models = provider?.models.orEmpty(), selected = s.model, thinkingLevel = s.thinkingLevel,
-                        onModel = vm::selectModel, onThinking = vm::selectThinking, subscription = provider?.id in setOf("openai", "openai-codex") && provider?.credential == "oauth",
-                    )
-                }
-            }
+            val models = provider?.models.orEmpty()
+            SectionHeader(modelsTitle(models.size, subscription = provider?.id in setOf("openai", "openai-codex") && provider?.credential == "oauth"))
+            Group { ModelPicker(models, selected = s.model, thinkingLevel = s.thinkingLevel, onModel = vm::selectModel, onThinking = vm::selectThinking) }
             Text(
                 stringResource(R.string.providers_footnote), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
             )
         }
     }

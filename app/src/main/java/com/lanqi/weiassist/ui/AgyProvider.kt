@@ -3,6 +3,8 @@ package com.lanqi.weiassist.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -93,34 +95,31 @@ fun AgyProviderSections(vm: AppViewModel, setup: AgySetup, readiness: AgySetup.R
     Group { AgySignIn(vm, setup, installed, signedIn, signIn) }
     if (!installed && readiness != null) Text(
         stringResource(R.string.agy_install_in_settings), style = MaterialTheme.typography.bodySmall, color = muted,
-        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
     )
 
     if (installed && signedIn != false) {
-        SectionHeader(stringResource(R.string.section_model))
+        SectionHeader(modelsTitle(options?.models?.size ?: 0))
         Group {
-            Column(Modifier.padding(GroupContentPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val o = options
-                if (o != null) {
-                    val model = choice.model?.takeIf { m -> o.models.any { it.value == m } } ?: o.model
-                    // The levels are those of the model agy last answered for: none for another until it has.
-                    val levels = o.levels.map { it.value }
-                    val models = o.models.map { m -> ModelInfo(m.value, m.name, if (m.value == o.model) levels else emptyList(), 0, false) }
-                    ModelPicker(
-                        models = models, selected = models.firstOrNull { it.id == model },
-                        thinkingLevel = choice.level?.takeIf { it in levels } ?: o.level,
-                        onModel = { setup.choose(AgyChoice(it)) },
-                        onThinking = { setup.choose(AgyChoice(o.model, it)) },
-                        subscription = false,
-                    )
-                }
-                if (asking) Text(stringResource(R.string.agy_asking_models), style = MaterialTheme.typography.bodySmall, color = muted)
-                askError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            val o = options
+            if (o != null) {
+                val model = choice.model?.takeIf { m -> o.models.any { it.value == m } } ?: o.model
+                // The levels are those of the model agy last answered for: none for another until it has.
+                val levels = o.levels.map { it.value }
+                val models = o.models.map { m -> ModelInfo(m.value, m.name, if (m.value == o.model) levels else emptyList(), 0, false) }
+                ModelPicker(
+                    models = models, selected = models.firstOrNull { it.id == model },
+                    thinkingLevel = choice.level?.takeIf { it in levels } ?: o.level,
+                    onModel = { setup.choose(AgyChoice(it)) },
+                    onThinking = { setup.choose(AgyChoice(o.model, it)) },
+                )
             }
+            if (asking) Text(stringResource(R.string.agy_asking_models), Modifier.padding(GroupContentPadding), style = MaterialTheme.typography.bodySmall, color = muted)
+            askError?.let { Text(it, Modifier.padding(GroupContentPadding), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
         Text(
             stringResource(R.string.agy_model_hint), style = MaterialTheme.typography.bodySmall, color = muted,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 12.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp),
         )
     }
 }
@@ -133,6 +132,13 @@ private fun AgySignIn(vm: AppViewModel, setup: AgySetup, installed: Boolean, sig
         signIn is AgySetup.SignIn.Failed -> StepState.Failed
         signedIn == true -> StepState.Done
         else -> StepState.Pending
+    }
+    if (installed && state == StepState.Done) {
+        GroupRow(
+            title = stringResource(R.string.agy_signed_in), icon = R.drawable.ic_check_circle, iconTint = MaterialTheme.colorScheme.primary,
+            trailing = { TextButton(onClick = { vm.signInAgy() }, Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 12.dp)) { Text(stringResource(R.string.agy_sign_in_again)) } },
+        )
+        return
     }
     val detail = when (signIn) {
         is AgySetup.SignIn.Waiting -> stringResource(R.string.agy_sign_in_waiting)

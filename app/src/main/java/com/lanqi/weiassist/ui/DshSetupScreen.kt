@@ -20,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -132,7 +131,7 @@ fun DshSetupScreen(vm: AppViewModel, termux: Termux, setup: DshSetup, onClose: (
                             Text(stringResource(R.string.dsh_mirrors_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(12.dp))
-                        Switch(checked = mirrors, onCheckedChange = { mirrors = it })
+                        SmallSwitch(checked = mirrors, onCheckedChange = { mirrors = it })
                     }
                     Button(onClick = { setup.start(mirrors) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(when {
