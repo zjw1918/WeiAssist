@@ -9,8 +9,10 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -325,26 +330,47 @@ private fun SignInBar(link: String, opened: Boolean, onOpened: () -> Unit, onPas
     }
 }
 
-/** The keys agents need and a phone's keyboard lacks. Ctrl holds for the next key. */
+/** The keys agents need and a phone's keyboard lacks. Ctrl holds for the next key. An arrow at the edge tells there are more. */
 @Composable
 private fun KeyBar(t: PaneTerminal, composing: Boolean, onCompose: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).horizontalScroll(rememberScrollState()).height(44.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxWidth().height(44.dp).background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Row(Modifier.fillMaxSize().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+            Key(stringResource(R.string.ws_key_message), on = composing, onTap = onCompose)
+            // First what answers an agent's question or moves in its menus (←/→ set the effort): up to Esc, clear of the
+            // arrow on a 360dp wide phone.
+            Key("↑") { t.key(KeyEvent.KEYCODE_DPAD_UP) }
+            Key("↓") { t.key(KeyEvent.KEYCODE_DPAD_DOWN) }
+            Key("←") { t.key(KeyEvent.KEYCODE_DPAD_LEFT) }
+            Key("→") { t.key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+            Key("Enter") { t.type("\r") }
+            Key("Esc") { t.type("\u001b") }
+            Key("Ctrl", on = t.ctrl) { t.ctrl = !t.ctrl }
+            Key("Tab") { t.type("\t") }
+            Key("⇧Tab") { t.type("\u001b[Z") }
+            Key("^C") { t.type("\u0003") }
+            Key(stringResource(R.string.ws_key_paste)) { t.paste() }
+        }
+        if (scroll.canScrollBackward) MoreKeys(scroll, forward = false, Modifier.align(Alignment.CenterStart))
+        if (scroll.canScrollForward) MoreKeys(scroll, forward = true, Modifier.align(Alignment.CenterEnd))
+    }
+}
+
+/** Over the edge of the key bar that hides keys: a tap slides to them, for who doesn't know the bar slides. */
+@Composable
+private fun MoreKeys(scroll: ScrollState, forward: Boolean, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val bar = MaterialTheme.colorScheme.surfaceContainer
+    val fade = listOf(bar.copy(alpha = 0f), bar, bar)
+    Box(
+        modifier.height(44.dp).width(28.dp).background(Brush.horizontalGradient(if (forward) fade else fade.reversed()))
+            .clickable { scope.launch { scroll.animateScrollBy(scroll.viewportSize * if (forward) 0.7f else -0.7f) } },
+        contentAlignment = if (forward) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Key(stringResource(R.string.ws_key_message), on = composing, onTap = onCompose)
-        // First what answers an agent's question.
-        Key("↑") { t.key(KeyEvent.KEYCODE_DPAD_UP) }
-        Key("↓") { t.key(KeyEvent.KEYCODE_DPAD_DOWN) }
-        Key("Enter") { t.type("\r") }
-        Key("Esc") { t.type("\u001b") }
-        Key("Ctrl", on = t.ctrl) { t.ctrl = !t.ctrl }
-        Key("Tab") { t.type("\t") }
-        Key("⇧Tab") { t.type("\u001b[Z") }
-        Key("←") { t.key(KeyEvent.KEYCODE_DPAD_LEFT) }
-        Key("→") { t.key(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        Key("^C") { t.type("\u0003") }
-        Key(stringResource(R.string.ws_key_paste)) { t.paste() }
+        AppIcon(
+            R.drawable.ic_chevron_right, stringResource(R.string.ws_key_more),
+            Modifier.size(24.dp).rotate(if (forward) 0f else 180f), tint = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -352,7 +378,7 @@ private fun KeyBar(t: PaneTerminal, composing: Boolean, onCompose: () -> Unit) {
 private fun Key(label: String, on: Boolean = false, onTap: () -> Unit) {
     Box(
         Modifier.height(44.dp).widthIn(min = 44.dp).background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable(onClick = onTap).padding(horizontal = 10.dp),
+            .clickable(onClick = onTap).padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface, maxLines = 1)

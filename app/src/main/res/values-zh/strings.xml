@@ -741,4 +741,5 @@
     <string name="ws_message">消息</string>
     <string name="ws_key_message">消息</string>
     <string name="ws_key_paste">粘贴</string>
+    <string name="ws_key_more">更多按键</string>
 </resources>

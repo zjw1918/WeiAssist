@@ -749,4 +749,5 @@
     <string name="ws_message">Message</string>
     <string name="ws_key_message">Message</string>
     <string name="ws_key_paste">Paste</string>
+    <string name="ws_key_more">More keys</string>
 </resources>
