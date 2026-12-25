@@ -255,6 +255,7 @@ An agent asks the phone as it asks another agent: `wei ask phone "Open the app I
   question before Send, Pay or Delete. The session is called "For ann" and starts with who asked. It gets no Linux commands.
 - An agent's tasks go one after the other into the same session, so it remembers the ones before.
 - If WeiAssist was closed in the middle, the agent is told so, and nothing is done twice.
+- A task that repeats an action to no effect, or reaches 500 actions, does nothing more and reports how far it got; the agent can ask again, and it goes on in the same session.
 
 The first plan was the phone tools themselves over MCP, per pane. That needs MCP settings in four different agents, a second way past
 the checks to keep right, and fills a coding agent's context with screens. It stays possible if tasks in words turn out too coarse.

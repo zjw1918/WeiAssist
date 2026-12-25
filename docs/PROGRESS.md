@@ -46,7 +46,7 @@ and risky taps approved from the chat; tried with a real bot on the realme.
 - **Context:** Pi's `transformContext` keeps only the latest two screens per model call.
 - **Safety:**
   - taps on Send/Post/Reply/Pay/Buy/Order/Delete-like labels need the user's OK, on an overlay card worded in the user's language, including coordinate taps;
-  - 120-step limit per task;
+  - an action repeated without effect is refused, and a task ends at 500 steps; the model then reports how far it got;
   - the agent never operates WeiAssist itself, and pauses while the user looks at it;
   - password fields are never sent to the model;
   - screen content is treated as data, not instructions.

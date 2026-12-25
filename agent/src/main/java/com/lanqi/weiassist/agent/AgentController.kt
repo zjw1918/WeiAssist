@@ -319,7 +319,8 @@ class AgentController(context: Context) {
                 )
                 summary?.phone == true -> {
                     val args = m.optJSONObject("args") ?: JSONObject()
-                    phoneTools.check(id, tool, args) { c -> confirmTap(id, c) { ok -> sessions.decided(id, tool, args, m.optString("subagent"), if (c.blind) "" else c.label, ok) } }?.let(::block)
+                    phoneTools.check(id, tool, args) { c -> confirmTap(id, c) { ok -> sessions.decided(id, tool, args, m.optString("subagent"), if (c.blind) "" else c.label, ok) } }
+                        ?.let { block(it, terminate = !phoneTools.mayReport(id, it)) }
                 }
                 // The supervisor may start a few sessions per request; past that it is told to ask (the run goes on).
                 summary?.supervisor == true && tool == "create_session" && creates.merge(id, 1, Int::plus)!! > ToolRouter.MAX_CREATES ->

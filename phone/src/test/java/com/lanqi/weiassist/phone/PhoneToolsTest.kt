@@ -117,9 +117,74 @@ class PhoneToolsTest {
         val f = Fake()
         repeat(PhonePolicy.MAX_STEPS) { assertNull(f.check("swipe")) }
         assertNull(f.check("note"))
+        // It may say how far it got; one that goes on calling tools instead is ended.
+        repeat(PhonePolicy.LIMIT_REMINDERS) {
+            assertEquals(PhonePolicy.STEP_LIMIT, f.check("swipe"))
+            assertTrue(f.tools.mayReport("s", PhonePolicy.STEP_LIMIT))
+        }
         assertEquals(PhonePolicy.STEP_LIMIT, f.check("swipe"))
+        assertFalse(f.tools.mayReport("s", PhonePolicy.STEP_LIMIT))
         f.tools.taskStarted("s")
         assertNull(f.check("swipe"))
+    }
+
+    /** As a model does it: ask, then act. */
+    private suspend fun Fake.act(tool: String, args: JSONObject = JSONObject()): String? = check(tool, args).also { if (it == null) tools.call("s", tool, args) }
+
+    @Test fun `a tap that changes nothing is refused after a while, another action starts over, and going on ends the task`() = runBlocking {
+        val f = Fake(screen = "app: x\n[1] Button \"Next\"\n[2] TextView \"a\"\n[3] TextView \"b\"")
+        f.tools.call("s", "read_screen", JSONObject())
+        repeat(PhonePolicy.STUCK_AFTER) { assertNull(f.act("tap", args("id" to 1))) }
+        // Looking and waiting in between don't hide it.
+        assertNull(f.act("wait", args("ms" to 0)))
+        assertNull(f.act("screenshot"))
+        assertEquals(PhonePolicy.STUCK, f.act("tap", args("id" to 1)))
+        assertTrue(f.tools.mayReport("s", PhonePolicy.STUCK))
+        assertNull(f.act("press_key", args("key" to "back")))
+        repeat(PhonePolicy.STUCK_AFTER) { assertNull(f.act("tap", args("id" to 1))) }
+        repeat(PhonePolicy.STUCK_REMINDERS) { assertEquals(PhonePolicy.STUCK, f.act("tap", args("id" to 1))) }
+        // Over now, for every action; it may report, and is ended if it doesn't.
+        assertEquals(PhonePolicy.STUCK_END, f.act("tap", args("id" to 1)))
+        repeat(PhonePolicy.LIMIT_REMINDERS - 1) { assertEquals(PhonePolicy.STUCK_END, f.act("open_app", args("name" to "x"))) }
+        assertTrue(f.tools.mayReport("s", PhonePolicy.STUCK_END))
+        assertEquals(PhonePolicy.STUCK_END, f.act("open_app", args("name" to "x")))
+        assertFalse(f.tools.mayReport("s", PhonePolicy.STUCK_END))
+        f.tools.taskStarted("s")
+        assertNull(f.act("tap", args("id" to 1)))
+    }
+
+    @Test fun `the same action goes on as long as the screen changes`() = runBlocking {
+        val f = Fake()
+        repeat(PhonePolicy.STUCK_AFTER * 5) { i ->
+            f.screen = "app: x\n[1] TextView \"$i\"\n[2] Button \"+\"\n[3] Button \"-\""
+            assertNull(f.act("tap", args("id" to 2)))
+        }
+    }
+
+    @Test fun `a canvas in a readable page is judged as a hidden screen`() = runBlocking {
+        val f = Fake(screen = "app: browser\n[1] Button \"Tabs\"\n[2] EditText \"game.com\"\n[3] View (Game)")
+        f.tools.call("s", "read_screen", JSONObject())
+        repeat(PhonePolicy.STUCK_AFTER_BLIND) { assertNull(f.act("tap_at", args("x" to 500, "y" to 900))) }
+        assertEquals(PhonePolicy.STUCK, f.act("tap_at", args("x" to 500, "y" to 900)))
+    }
+
+    @Test fun `where the screen is hidden, only taps on one place count, and for longer`() = runBlocking {
+        val f = Fake(screen = "app: game\n[1] View (Game view)")
+        repeat(PhonePolicy.STUCK_AFTER_BLIND) { i -> assertNull(f.act("tap_at", args("x" to 500 + i % 20, "y" to 900))) }
+        assertEquals(PhonePolicy.STUCK, f.act("tap_at", args("x" to 505, "y" to 900)))
+        // Elsewhere is something else.
+        assertNull(f.act("tap_at", args("x" to 700, "y" to 900)))
+        // Scrolling a feed or holding a course is no loop.
+        repeat(PhonePolicy.STUCK_AFTER_BLIND * 3) { assertNull(f.act("swipe", args("direction" to "up"))) }
+        repeat(PhonePolicy.STUCK_AFTER_BLIND * 3) { assertNull(f.act("drag", args("x1" to 1, "y1" to 1, "x2" to 900, "y2" to 1))) }
+    }
+
+    @Test fun `a no of the user's ends the task at once`() = runBlocking {
+        val f = Fake(screen = sendScreen).apply { allow = false }
+        f.tools.call("s", "read_screen", JSONObject())
+        val no = f.check("tap", args("id" to 2))
+        assertEquals(PhonePolicy.DECLINED, no)
+        assertFalse(f.tools.mayReport("s", no!!))
     }
 
     @Test fun `sessions don't share screens, typing or steps`() = runBlocking {

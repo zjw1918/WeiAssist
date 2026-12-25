@@ -101,8 +101,9 @@ turns a core's features off because another core lacks them. The contract is in 
   the pause gate or the user's OK.
 - **`PhoneTools`** (`:phone`): what the phone tools do and the checks before them, the same for every core. It keeps
   each task's last screen, typed fields and step count. An action returns its result and the screen it leaves.
-  `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field), and stops a
-  task after 120 actions. A core only declares the tools to its model, and may prune old screens from its context
+  `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field), refuses an
+  action repeated without effect (10 times; 25 where the screen can't be read), and stops a task after 500 actions; the
+  model then reports. A core only declares the tools to its model, and may prune old screens from its context
   (they follow `PhonePolicy.SCREEN_NOW`).
 - **`CoreAccounts`:** sign-in, providers and the model catalog, for a core that keeps them (Pi). There is one
   accounts core; other cores use the model chosen there.

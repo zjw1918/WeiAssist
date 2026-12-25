@@ -11,7 +11,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   two), and the screen read is remembered so a later tap can be judged by its button's label.
  * - [check]: before every tool call of a phone session. A tap on an irreversible button (Send, Pay, Delete…)
  *   needs the user's OK. So does a blind tap or Enter after text was typed into a field read_screen can't see
- *   (WeChat hides its screen). A runaway task stops after [PhonePolicy.MAX_STEPS] actions.
+ *   (WeChat hides its screen). An action repeated over and over without effect is refused ([stuck]), and after
+ *   [PhonePolicy.MAX_STEPS] actions nothing more is done: the model then reports how far it got.
  *
  * [run] does one raw action on the session's screen (the app's PhoneActions, with its screen and pause rules)
  * and returns its text.
@@ -26,6 +27,16 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         val typed = mutableListOf<String>()
         var blindTyped = false
         var steps = 0
+        /** The last screen as read, and as it was before the last action. */
+        var text = ""
+        var before = ""
+        /** The last action, how often in a row it came with nothing to show for it, and how often it was then refused. */
+        var last: Pair<String, JSONObject>? = null
+        var repeats = 0
+        var told = 0
+        /** Why nothing more may be done in this task, and the calls refused since. */
+        var over: String? = null
+        var refused = 0
     }
 
     private val tasks = ConcurrentHashMap<String, Task>()
@@ -54,12 +65,16 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
     }
 
     /**
-     * Before tool [tool] (its bare name, without native_: another name would pass unchecked) of a phone session: null to go on, or why it is blocked (the task then ends).
+     * Before tool [tool] (its bare name, without native_: another name would pass unchecked) of a phone session: null to go on, or why it is blocked (the task then ends, unless it [mayReport]).
      * [confirm] asks the user and returns whether they allowed it.
      */
     suspend fun check(session: String, tool: String, args: JSONObject, confirm: suspend (Confirmation) -> Boolean): String? {
         val t = task(session)
-        if (tool != "note" && ++t.steps > PhonePolicy.MAX_STEPS) return PhonePolicy.STEP_LIMIT
+        if (tool != "note") {
+            if (t.over == null && ++t.steps > PhonePolicy.MAX_STEPS) t.over = PhonePolicy.STEP_LIMIT
+            (if (t.over == null) stuck(t, tool, args) else null)?.let { return it }
+            t.over?.let { t.refused++; return it }
+        }
         var label = ""
         var blind = false
         var typed = t.typed.toList()
@@ -84,8 +99,40 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         return if (confirm(Confirmation(label, blind, typed))) null else PhonePolicy.DECLINED
     }
 
+    /** Whether a call blocked with [blocked] leaves the task running: to try another way, or to say how far it got. */
+    fun mayReport(session: String, blocked: String): Boolean = when (blocked) {
+        PhonePolicy.STUCK -> true
+        PhonePolicy.STEP_LIMIT, PhonePolicy.STUCK_END -> task(session).refused <= PhonePolicy.LIMIT_REMINDERS
+        else -> false
+    }
+
+    /**
+     * [PhonePolicy.STUCK] when this action was just done again and again to no effect, or null. Looking and waiting in
+     * between change nothing: only another action, or another screen, starts the count over. Where the screen doesn't tell,
+     * only taps and keys count: going on swiping or dragging is how one scrolls or steers.
+     */
+    private fun stuck(t: Task, tool: String, args: JSONObject): String? {
+        if (tool !in ACTIONS) return null
+        // By pixels: at something read_screen doesn't list, so its text needn't show what came of it. A game or a canvas often
+        // is one or two elements, always the same.
+        val readable = t.screen.size >= READABLE && PLACES.none(args::has)
+        val again = t.last?.let { (name, a) -> name == tool && sameArgs(a, args) } == true && if (readable) t.text == t.before else tool !in MOVES
+        if (again) t.repeats++ else { t.repeats = 1; t.told = 0 }
+        t.last = tool to args
+        t.before = t.text
+        if (t.repeats <= if (readable) PhonePolicy.STUCK_AFTER else PhonePolicy.STUCK_AFTER_BLIND) return null
+        if (++t.told <= PhonePolicy.STUCK_REMINDERS) return PhonePolicy.STUCK
+        t.over = PhonePolicy.STUCK_END
+        return null
+    }
+
+    /** The same place within a finger's width, and everything else equal. */
+    private fun sameArgs(a: JSONObject, b: JSONObject): Boolean = (a.keys().asSequence() + b.keys().asSequence()).toSet().all { k ->
+        if (k in PLACES && a.has(k) && b.has(k)) kotlin.math.abs(a.optInt(k) - b.optInt(k)) <= TAP_SLOP else a.opt(k)?.toString() == b.opt(k)?.toString()
+    }
+
     private suspend fun readScreen(session: String): String =
-        run(session, "read_screen", JSONObject()).also { task(session).screen = PhonePolicy.parseScreen(it) }
+        run(session, "read_screen", JSONObject()).also { task(session).apply { screen = PhonePolicy.parseScreen(it); text = it } }
 
     private suspend fun withScreen(session: String, result: String) = "$result${PhonePolicy.SCREEN_NOW}${readScreen(session)}"
 
@@ -112,7 +159,13 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
     private companion object {
         /** Tools that act on the screen: done through [run], then the screen they leave is read. */
         val ACTIONS = setOf("open_app", "tap", "tap_at", "drag", "long_press", "swipe", "type_text", "scroll", "press_key")
-        /** Pixels a drag may move and still count as a tap. */
+        /** Fewer elements than this say nothing about what an app shows. */
+        const val READABLE = 3
+        /** Those that move something: repeated on purpose. */
+        val MOVES = setOf("drag", "swipe", "scroll")
+        /** Arguments that are pixels on the screen. */
+        val PLACES = setOf("x", "y", "x1", "y1", "x2", "y2")
+        /** Pixels a drag may move and still count as a tap, and two taps be apart and still count as one place. */
         const val TAP_SLOP = 30.0
     }
 }
