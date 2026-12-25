@@ -88,7 +88,7 @@ func fakeAgent() {
 			state("working")
 			say("got: " + l)
 			time.Sleep(100 * time.Millisecond)
-			if strings.Contains(l, "wei reply") && be == "answers" {
+			if strings.Contains(l, "wei reply") && (be == "answers" && !strings.Contains(l, "expects no answer") || be == "eager") {
 				wei("reply", "answer to "+strings.Split(l, "\n")[1])
 			} else if be == "slow" {
 				time.Sleep(1500 * time.Millisecond)
@@ -474,6 +474,19 @@ func TestAnAgentThatForgetsToAnswer(t *testing.T) {
 	f.shows(alice, "bob finished without using wei reply")
 	if m := f.message(bob); m.State != "ended" || !strings.Contains(m.Answer, "got: [message from alice") {
 		t.Errorf("%+v", m)
+	}
+}
+
+func TestANoteCanBeAnswered(t *testing.T) {
+	f := begin(t)
+	alice, bob := f.agent("alice"), f.agent("bob")
+	f.typed(bob, "be eager")
+	f.shows(bob, "I am eager")
+	f.typed(alice, "wei send|bob|review this and tell me")
+	f.shows(alice, "bob was told that you expect no answer")
+	f.shows(alice, "got: [answer from bob, another agent in this workspace] answer to review this and tell me")
+	if _, err := call(Request{Op: "reply", From: bob, Text: "once more"}); err == nil {
+		t.Error("a note is answered twice")
 	}
 }
 

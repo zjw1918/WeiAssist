@@ -161,10 +161,11 @@ func (s *server) deliver(p *Pane) { // locked
 	}
 	m := s.messages[i]
 	m.State, p.delivering = "delivered", true
+	p.asked, p.noted = nil, nil
 	if m.Kind == "ask" {
 		p.asked = m
-	} else {
-		p.asked = nil
+	} else if m.Kind == "send" && m.From != "" {
+		p.noted = m
 	}
 	p.forAgent = m.From != "" && m.Kind != "answer"
 	if m.From == "" && strings.HasPrefix(m.Text, "/") {
@@ -208,7 +209,7 @@ func (m *Message) wording() string {
 	case m.Kind == "answer":
 		return fmt.Sprintf("[answer from %s, another agent in this workspace]\n%s", m.FromName, m.Text)
 	}
-	return fmt.Sprintf("[message from %s, another agent in this workspace, not from the user; no answer needed]\n%s", m.FromName, m.Text)
+	return fmt.Sprintf("[message from %s, another agent in this workspace, not from the user]\n%s\n[%s expects no answer. If the message does ask for one, run: wei reply \"your answer\"]", m.FromName, m.Text, m.FromName)
 }
 
 // settle records how a question ended, and gets it to the asker.
@@ -232,6 +233,14 @@ func (s *server) reply(p *Pane, text string) error { // locked
 		return errors.New("the answer is empty")
 	}
 	m := p.asked
+	if n := p.noted; m == nil && n != nil {
+		// A note that did want an answer: agents mix up wei send and wei ask, and the sender would wait for ever.
+		if from := s.find(n.From); from != nil && !from.gone() {
+			p.noted = nil
+			_, err := s.post("answer", p, from, text)
+			return err
+		}
+	}
 	if m == nil {
 		return errors.New("nobody waits for an answer from you; use wei send")
 	}

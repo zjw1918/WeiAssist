@@ -691,6 +691,9 @@ func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
 		if err == nil && m.State == "queued" {
 			a.Text = s.whyQueued(to)
 		}
+		if q.Op == "send" && from != nil {
+			a.Text += fmt.Sprintf("\n%s was told that you expect no answer. If you need one, ask with wei ask.", to.Name)
+		}
 		s.mu.Unlock()
 		s.say(c, a, err)
 		return

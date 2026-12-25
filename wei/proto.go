@@ -85,6 +85,7 @@ type Pane struct {
 	forAgent   bool      // what it works on came from another agent: its end is no news for the user
 	delivering bool
 	asked      *Message  // the question it was last given
+	noted      *Message  // or the note: it may answer that too
 	turns      int       // state changes
 	rests      time.Time // since when it could sleep
 }
