@@ -139,6 +139,8 @@ wei type server "npm run dev"; wei read server      # shells
 
 - **Answers are explicit.** The question says how to answer (`wei reply`). If the receiver finishes without doing so, the asker
   gets the end of its screen instead, marked as that. An answer that takes longer than the asker waits reaches it as a message.
+  Agents also use `wei send` for work whose result they need. So `wei reply` answers a note too, and `wei send` says that no answer
+  will come. `wei wait` hands over an answer that has already come, instead of leaving it queued until the asker's turn ends.
 - **When it is delivered** depends on the receiver:
   - **`idle` or `done`:** pasted as one, with `[message from alice, another agent in this workspace, not from the user]`.
   - **`working`:** queued until it is done.
@@ -154,6 +156,9 @@ wei type server "npm run dev"; wei read server      # shells
 Agents learn this when they start, from [`wei/guide.md`](../wei/guide.md), without any of the user's files being changed: Claude Code and Pi
 take it as an addition to their system prompt, Codex as a note that points to `wei guide`, agy as a skill in a folder added
 for that launch. `WEI_PANE` tells an agent which pane it is in.
+
+**The user never needs to know `wei`.** They say "hire Codex for the backend", "let them check each other's work" or "try it on this
+phone", and the guide tells the agent which command that is, and to report in the same plain words.
 
 **Limits**, so agents can't run away with the user's plan: an agent can start others while fewer than 4 are open, one that an agent
 started can't start more, an agent can only close what it started, and after 20 messages between two panes they stop until the
@@ -342,3 +347,16 @@ Found and fixed on the way:
 
 **Not tested:** a task on a screen of its own (the shell backend was off, so these ran on the phone's main screen), and agents other than
 Claude Code asking.
+
+## The Go library demo (2026-12-24)
+
+One plain prompt, typed on the phone, to one Claude Code: hire Codex, Pi and Antigravity, build a library app in Go, let them check each
+other, leave it running, and borrow a book in it like a real person. 16 minutes to the final report. Pi's review found 7 bugs in
+Antigravity's screens and 3 more in the fixes; the phone's assistant borrowed a book in Chrome and found 4 layout flaws, which were
+fixed too. All four agents then slept: from 898 MB to 0. The user had to do two things: allow Antigravity its folder, and leave
+WeiAssist once, because of the third bug below. Found in the rehearsal and the run, and fixed:
+
+- An agent that used `wei send` for a review waited for ever for the answer.
+- Answers stayed queued while the asker sat in `wei wait`, so it asked again.
+- A second phone task in the same session waited for the user to leave WeiAssist: the Antigravity engine never said that a new run had
+  begun. This held for ordinary phone sessions with Antigravity too.

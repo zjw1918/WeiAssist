@@ -208,6 +208,15 @@ class AgyEngineTest {
         event("idle")
     }
 
+    @Test fun `every message of the user begins a run, a second one too`() = runBlocking {
+        for (i in 1..2) {
+            val prompt = if (i == 1) running() else { engine.prompt("s1", UserInput("again")); agy.next("session/prompt") }
+            event("agent_start")
+            agy.end(prompt)
+            event("idle")
+        }
+    }
+
     @Test fun `a message into a running turn - agy answers the first prompt at once, and the session stays busy`() = runBlocking {
         val first = running()
         engine.steer("s1", UserInput("shorter"))

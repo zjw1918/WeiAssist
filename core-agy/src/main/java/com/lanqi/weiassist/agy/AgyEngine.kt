@@ -321,6 +321,8 @@ class AgyEngine(
         val s = need(session)
         // The user may have picked another model since the conversation was set up.
         applyChoice(s)
+        // As the other cores say it: phone actions tell by it that this run hasn't left the app yet (PhoneActions.runStarted).
+        emit(s, "agent_start")
         send(s, input, steer = false)
     }
 
