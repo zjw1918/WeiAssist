@@ -269,7 +269,7 @@ func (s *server) snapshot() Answer { // locked
 				p.Queued++
 			}
 		}
-		p.Typing = p.draft > 0
+		p.Typing, p.Menu = p.draft > 0, p.inMenu()
 		a.Panes = append(a.Panes, *p)
 	}
 	for _, m := range s.messages {
@@ -706,6 +706,8 @@ func (s *server) whyQueued(to *Pane) string { // locked
 		return "The phone's assistant gets it in a moment."
 	case to.draft > 0:
 		return fmt.Sprintf("The user is typing to %s; your message is delivered after that.", to.Name)
+	case to.inMenu():
+		return fmt.Sprintf("The user is in a menu of %s; your message is delivered after that.", to.Name)
 	case to.State == "blocked":
 		return fmt.Sprintf("%s is waiting for the user; your message is delivered after that.", to.Name)
 	case to.State == "working":

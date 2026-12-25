@@ -70,9 +70,12 @@ type Pane struct {
 	Seen   bool  `json:"seen"`            // the user has had the pane open since then
 	Queued int   `json:"queued"`          // messages that wait for it
 	Typing bool  `json:"typing"`          // …because the user has typed something and not sent it
+	Menu   bool  `json:"menu"`            // …because the user gave the agent a command, which may have opened a menu
 
-	draft      int  // about how many characters the user has typed and not sent
-	forAgent   bool // what it works on came from another agent: its end is no news for the user
+	draft      int       // about how many characters the user has typed and not sent
+	slash      bool      // …and whether that is a command, like /model
+	menu       time.Time // a menu may be open until then
+	forAgent   bool      // what it works on came from another agent: its end is no news for the user
 	delivering bool
 	asked      *Message // the question it was last given
 	turns      int      // state changes

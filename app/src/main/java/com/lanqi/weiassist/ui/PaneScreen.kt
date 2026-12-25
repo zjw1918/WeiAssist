@@ -182,6 +182,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                 pluralStringResource(R.plurals.ws_queued, pane.queued, pane.queued) + " " + stringResource(
                     when {
                         pane.typing -> R.string.ws_queued_typing
+                        pane.menu -> R.string.ws_queued_menu
                         pane.state == PaneState.Blocked -> R.string.ws_queued_blocked
                         else -> R.string.ws_queued_working
                     },

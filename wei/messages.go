@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +39,9 @@ const (
 	enterAfter  = 400 * time.Millisecond // agents tell a paste from typing by its speed
 	startWithin = 8 * time.Second        // for the receiver to say it is working
 )
+
+// menuQuiet is how long after the user's last key a menu of an agent counts as left.
+var menuQuiet = time.Duration(seconds(os.Getenv("WEI_MENU_SECONDS"), 60)) * time.Second
 
 // clean keeps line breaks and tabs, and drops every other control character: a message must not be able to end the paste
 // it arrives in, and press keys.
@@ -142,9 +147,9 @@ func pairOf(a, b string) [2]string {
 }
 
 // deliver types the pane's next message, if it can take one now. Never into a question the agent asks the user (the
-// message could answer it), nor behind something the user has typed and not sent.
+// message could answer it) or a menu the user has open, nor behind something the user has typed and not sent.
 func (s *server) deliver(p *Pane) { // locked
-	if p == phone || p.gone() || p.delivering || p.draft > 0 || p.State != "idle" && p.State != "done" {
+	if p == phone || p.gone() || p.delivering || p.draft > 0 || p.inMenu() || p.State != "idle" && p.State != "done" {
 		return
 	}
 	i := slices.IndexFunc(s.messages, func(m *Message) bool { return m.To == p.ID && m.State == "queued" })
@@ -159,6 +164,9 @@ func (s *server) deliver(p *Pane) { // locked
 		p.asked = nil
 	}
 	p.forAgent = m.From != "" && m.Kind != "answer"
+	if m.From == "" && strings.HasPrefix(m.Text, "/") {
+		s.menuOpen(p)
+	}
 	turn := p.turns
 	s.changed()
 	go func() {
@@ -240,7 +248,7 @@ func (s *server) reply(p *Pane, text string) error { // locked
 func (s *server) turned(p *Pane, before string) { // locked
 	p.turns++
 	if p.State == "working" {
-		p.draft = 0
+		p.draft, p.menu = 0, time.Time{}
 	} else if p.State == "done" && p.forAgent {
 		p.Seen = true
 	}
@@ -263,22 +271,48 @@ func (s *server) orphaned(p *Pane) { // locked
 	}
 }
 
+var pasteBegins, pasteEnds = []byte("\x1b[200~"), []byte("\x1b[201~")
+
+func (p *Pane) inMenu() bool { return time.Now().Before(p.menu) }
+
+// menuOpen holds messages back after a command like /model: it may have opened a menu, which agents don't report, and a
+// message would choose something there. Until the agent works, or the user has left the keys alone for a while.
+func (s *server) menuOpen(p *Pane) { // locked
+	p.menu = time.Now().Add(menuQuiet)
+	time.AfterFunc(menuQuiet, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !p.menu.IsZero() && !p.inMenu() {
+			p.menu = time.Time{}
+			s.tell()
+			s.deliver(p)
+		}
+	})
+}
+
 // typed watches what the user types into a pane: text not yet sent holds messages back, and the user's word to an agent
 // lets the agents talk on.
 func (s *server) typed(id string, d []byte) {
-	if len(d) == 0 || d[0] == 0x1b && !strings.HasPrefix(string(d), "\x1b[200~") {
-		return // a key, the mouse, or the terminal answering a question
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.find(id)
-	if p == nil || !p.agent() {
+	if p == nil || !p.agent() || len(d) == 0 {
 		return
 	}
+	if p.inMenu() {
+		s.menuOpen(p) // still there
+	}
+	if d[0] == 0x1b && !bytes.HasPrefix(d, pasteBegins) {
+		return // a key, the mouse, or the terminal answering a question
+	}
+	d = bytes.ReplaceAll(bytes.ReplaceAll(d, pasteBegins, nil), pasteEnds, nil)
 	was := p.draft > 0
 	for _, b := range d {
 		switch {
 		case b == '\r':
+			if p.draft > 0 && p.slash {
+				s.menuOpen(p)
+			}
 			p.draft, p.forAgent = 0, false
 			for pair := range s.between {
 				if pair[0] == id || pair[1] == id {
@@ -290,10 +324,13 @@ func (s *server) typed(id string, d []byte) {
 		case b == 0x7f || b == 0x08:
 			p.draft = max(p.draft-1, 0)
 		case b >= 0x20 && b&0xc0 != 0x80: // a character, not the rest of one
+			if p.draft == 0 {
+				p.slash = b == '/'
+			}
 			p.draft++
 		}
 	}
-	if (p.draft > 0) != was {
+	if (p.draft > 0) != was || p.inMenu() {
 		s.tell()
 	}
 	if p.draft == 0 {

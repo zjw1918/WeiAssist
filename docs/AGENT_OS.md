@@ -127,6 +127,8 @@ wei type server "npm run dev"; wei read server      # shells
   - **`working`:** queued until it is done.
   - **`blocked`:** never typed: it could answer a permission question. It waits until the user has answered.
   - **The user has typed something not yet sent:** held, and the app says so under the terminal.
+  - **The user has given it a command, like `/model`:** held, as that may have opened a menu, which agents don't report. Until the agent
+    works, or a minute after the user's last key there.
   - **A shell, or a program that never reports:** refused.
 - **A message can't press keys:** control characters are dropped, so it can't end the paste it comes in.
 - **Two agents can't wait for each other:** the second one is told to answer first.

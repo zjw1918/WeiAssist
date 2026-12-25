@@ -670,6 +670,7 @@
     <string name="ws_own_tab">单独显示在一个标签页</string>
     <string name="ws_move_beside">与 %1$s 并排显示</string>
     <string name="ws_queued_typing">你发送或清除已输入的内容后送达。</string>
+    <string name="ws_queued_menu">该智能体可能正在显示菜单，你停止按键一分钟后送达。</string>
     <string name="ws_queued_blocked">你回答该智能体后送达。</string>
     <string name="ws_queued_working">该智能体空闲后送达。</string>
     <string name="ws_remove">移除</string>

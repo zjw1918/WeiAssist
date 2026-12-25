@@ -520,6 +520,47 @@ func TestMessagesWaitForTheUser(t *testing.T) {
 	f.shows(bob, "now yes") // from the user, so as it is
 }
 
+// A command like /model opens a menu, which agents don't report: a message there would choose something.
+func TestMessagesWaitForAMenu(t *testing.T) {
+	t.Setenv("WEI_MENU_SECONDS", "2")
+	f := begin(t)
+	bob := f.agent("bob")
+	v := f.watch(bob, 80, 24)
+	v.sees(t, "ready")
+	keys := func(s string) { _ = writeFrame(v.c, frameData, []byte(s)) }
+	held := func() {
+		t.Helper()
+		if a, err := call(Request{Op: "send", Pane: "bob", Text: "done"}); err != nil || !strings.Contains(a.Text, "in a menu") {
+			t.Fatal(a.Text, err)
+		}
+	}
+	f.typed(bob, "idle")
+	f.wait(bob, "idle")
+
+	keys("\x1b[200~/model\x1b[201~") // as the app's message box does it
+	keys("\r")
+	f.until("the menu is seen", func() bool { return f.pane(bob).Menu })
+	held()
+	for i := 0; i < 5; i++ { // every key, arrows too, is a sign that the user is still there
+		time.Sleep(600 * time.Millisecond)
+		keys("\x1b[B")
+	}
+	keys("\r") // chosen; there may be another one behind it
+	if p := f.pane(bob); p.Queued != 1 || !p.Menu {
+		t.Fatalf("delivered into the menu: %+v", p)
+	}
+	f.until("it is delivered once the keys rest", func() bool { return f.pane(bob).Queued == 0 })
+
+	f.wait(bob, "done")
+	keys("/review\r")
+	f.until("the menu is seen", func() bool { return f.pane(bob).Menu })
+	held()
+	f.typed(bob, "working") // no menu: the agent went to work
+	f.until("the menu is over", func() bool { return !f.pane(bob).Menu })
+	f.typed(bob, "done")
+	f.until("it is delivered", func() bool { return f.pane(bob).Queued == 0 })
+}
+
 func TestAMessageCantPressKeys(t *testing.T) {
 	f := begin(t)
 	bob := f.agent("bob")

@@ -677,6 +677,7 @@
     <string name="ws_own_tab">Show in a tab of its own</string>
     <string name="ws_move_beside">Show beside %1$s</string>
     <string name="ws_queued_typing">It is delivered when you have sent or cleared what you typed.</string>
+    <string name="ws_queued_menu">It is delivered a minute after your last key here, as the agent may be showing you a menu.</string>
     <string name="ws_queued_blocked">It is delivered when you have answered the agent.</string>
     <string name="ws_queued_working">It is delivered when the agent is ready.</string>
     <string name="ws_remove">Remove</string>

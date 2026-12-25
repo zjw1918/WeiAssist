@@ -31,9 +31,10 @@ data class Pane(
     val code: Int = 0,
     /** Android or Termux ended it, not the user: it can be started again where it was. */
     val stopped: Boolean = false,
-    /** Messages that wait for it, and whether that is [typing]: because the user typed something there and didn't send it. */
+    /** Messages that wait for it, and why: the user typed something there and didn't send it, or may have a [menu] open. */
     val queued: Int = 0,
     val typing: Boolean = false,
+    val menu: Boolean = false,
 ) {
     val isAgent get() = type != "shell" && type != "ubuntu" && type != "command"
 
@@ -64,7 +65,7 @@ data class Pane(
             },
             kind = o.optString("kind"), msg = o.optString("msg"), since = o.optLong("since"),
             seen = o.optBoolean("seen", true), exited = o.optBoolean("exited"), code = o.optInt("code"),
-            stopped = o.optBoolean("stopped"), queued = o.optInt("queued"), typing = o.optBoolean("typing"),
+            stopped = o.optBoolean("stopped"), queued = o.optInt("queued"), typing = o.optBoolean("typing"), menu = o.optBoolean("menu"),
         )
     }
 }
