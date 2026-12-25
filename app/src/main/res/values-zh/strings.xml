@@ -654,6 +654,7 @@
     <string name="ws_installs">尚未安装 %1$s，会先在它的终端里安装。</string>
     <string name="ws_installs_ubuntu">尚未安装 %1$s，会先在它的终端里安装；如果 Termux 中没有 Ubuntu，也会一并安装（需要几分钟）。没有 Ubuntu，Android 不允许它运行。</string>
     <string name="ws_agy_missing">尚未安装 %1$s，请先在设置中安装。</string>
+    <string name="ws_codex_full_access">Codex 启动时拥有完全访问权限：在 Termux 里运行命令、修改文件都不会先问你，因为它的沙盒无法在 Android 上工作。想让它先询问，请在 Codex 里使用 /permissions。</string>
     <string name="ws_where">工作区</string>
     <string name="ws_other_folder">新建…</string>
     <string name="ws_beside">与当前终端并排显示</string>

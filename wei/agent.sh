@@ -85,13 +85,23 @@ codex)
 	fi
 	[ -n "$c" ] || die "Codex's program is missing after its installation."
 	command -v proot > /dev/null || packages proot || die "Termux could not install proot."
-	# Its sandbox needs what Android doesn't let programs do, so no command runs in it. The sandbox stays on nevertheless:
-	# then Codex has to ask the user before it runs one without.
-	set -- -c 'developer_instructions="You run in a WeiAssist workspace on an Android phone, beside other coding agents. Run `wei guide` before you message, ask or start one, or answer one. The sandbox does not work on this phone: a command in it fails with an error about bubblewrap. So request escalated permissions for every command from the start, `wei` included, with a short justification; for harmless ones, propose a prefix rule the user can allow for good."' "$@"
-	# And it asks the user: by default it turns such requests down itself, unseen. The user's own settings win.
-	for o in 'approval_policy="on-request"' 'approvals_reviewer="user"'; do
-		grep -qsE "^[[:space:]]*${o%%=*}[[:space:]]*=" "${CODEX_HOME:-$HOME/.codex}/config.toml" || set -- -c "$o" "$@"
-	done
+	about="You run in a WeiAssist workspace on an Android phone, beside other coding agents. Run \`wei guide\` before you message, ask or start one, or answer one."
+	conf="${CODEX_HOME:-$HOME/.codex}/config.toml"
+	if grep -qsE '^[[:space:]]*(sandbox_mode|approval_policy|approvals_reviewer|default_permissions)[[:space:]]*=' "$conf"; then
+		# The user has settled it in Codex's own settings: those win. A sandbox can't work here, so a command in it fails and
+		# Codex has to ask before it runs one without; by default it turns such requests down itself, unseen.
+		about="$about The sandbox does not work on this phone: a command in it fails with an error about bubblewrap. So request escalated permissions for every command from the start, \`wei\` included, with a short justification; for harmless ones, propose a prefix rule the user can allow for good."
+		for o in 'approval_policy="on-request"' 'approvals_reviewer="user"'; do
+			grep -qsE "^[[:space:]]*${o%%=*}[[:space:]]*=" "$conf" || set -- -c "$o" "$@"
+		done
+	else
+		# Full access: Android doesn't let its sandbox work, and without one it would ask the user before every single command.
+		set -- -c 'sandbox_mode="danger-full-access"' -c 'approval_policy="never"' "$@"
+		say "Codex has full access: it runs commands and changes files in Termux without asking you."
+		say "To have it ask: /permissions in Codex, or approval_policy in ~/.codex/config.toml."
+		sleep "${WEI_HINT_SECONDS:-3}" # Codex takes the whole screen next
+	fi
+	set -- -c "developer_instructions=\"$about\"" "$@"
 	export SSL_CERT_FILE="${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}"
 	# It looks names up as Linux does, through /etc/resolv.conf, which Android doesn't have; proot shows it Termux's.
 	exec proot -b "$PREFIX/etc/resolv.conf:/etc/resolv.conf" "$c" "$@" ;;

@@ -661,6 +661,7 @@
     <string name="ws_installs">%1$s isn\'t installed yet. It is installed first, in its terminal.</string>
     <string name="ws_installs_ubuntu">%1$s isn\'t installed yet. It is installed first, in its terminal, with a small Ubuntu inside Termux if there is none (several minutes). Android doesn\'t let it run without that.</string>
     <string name="ws_agy_missing">%1$s isn\'t installed yet. Set it up in Settings first.</string>
+    <string name="ws_codex_full_access">Codex starts with full access: it runs commands and changes files in Termux without asking you. Its sandbox can\'t work on Android. To have it ask, use /permissions in Codex.</string>
     <string name="ws_where">Workspace</string>
     <string name="ws_other_folder">New…</string>
     <string name="ws_beside">Show beside the open one</string>

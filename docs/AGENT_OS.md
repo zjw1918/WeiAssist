@@ -162,10 +162,11 @@ script, not new code in the app. Ubuntu is the one DeepSeek Harness uses, so who
 official installer in Ubuntu and never sees the account. The community ports for Termux are ruled out where they change
 the binary. The page also has conditions for products that offer Claude Code: read them again before a release.
 
-**No sandbox.** Codex's sandbox doesn't work on Android, so a command in it fails. It stays switched on nevertheless, and Codex
-is told to ask for permission to run each command without it, and to ask the user (by default it turned such requests down unseen).
-Settings in the user's own `~/.codex/config.toml` win. WeiAssist doesn't switch an agent's own permission questions off; the user
-can, in that agent. Claude Code may use `wei ls`, `ask`, `send`, `reply`, `read` and `wait` without asking each time.
+**Codex has full access** (decided 2026-12-24). Its sandbox doesn't work on Android, so it would ask the user before every single
+command and stop the whole team each time. WeiAssist therefore starts it without sandbox and questions, and says so: in the sheet that
+starts it, and in its terminal at every start. `/permissions` in Codex changes it for that conversation. Whoever sets a sandbox or approval
+policy in their own `~/.codex/config.toml` keeps it; Codex then asks the user to run each command without the sandbox.
+WeiAssist doesn't switch the other agents' permission questions off; the user can, in that agent. Claude Code may use `wei ls`, `ask`, `send`, `reply`, `read` and `wait` without asking each time.
 
 ## On screen
 

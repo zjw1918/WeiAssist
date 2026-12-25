@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -849,5 +850,55 @@ func TestSessionMarksDontReachPanes(t *testing.T) {
 	s, _ := tmux("capture-pane", "-p", "-S", "-", "-t", "=wei:="+a.Pane)
 	if strings.Contains(s, "WEIASSIST_") || strings.Contains(s, "TMUX") {
 		t.Error(s)
+	}
+}
+
+// Codex starts with full access and says so, unless the user's own settings say how it may work.
+func TestCodexAccess(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	h := t.TempDir()
+	for name, text := range map[string]string{
+		"agent.sh":  string(agentScript),
+		"bin/proot": "#!/bin/sh\nprintf '<%s>\\n' \"$@\"\n", // shows how Codex would be started
+		"npm/codex/x/aarch64-unknown-linux-musl/bin/codex": "",
+	} {
+		f := filepath.Join(h, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, []byte(text), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(config string) string {
+		if err := os.WriteFile(filepath.Join(h, "config.toml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(bash, filepath.Join(h, "agent.sh"), "codex", "resume", "01a2")
+		c.Env = append(os.Environ(), "WEI_HOME="+h, "CODEX_HOME="+h, "WEI_INSIDE=", "WEI_HINT_SECONDS=0")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return string(out)
+	}
+	const full, never, ask, hint = `<sandbox_mode="danger-full-access">`, `<approval_policy="never">`, `<approval_policy="on-request">`, "Codex has full access"
+	for config, want := range map[string][2][]string{
+		"":                                     {{full, never, hint}, {ask, "bubblewrap"}},
+		"model = \"x\"\n# approval_policy = 1": {{full, never, hint}, {ask, "bubblewrap"}},
+		`sandbox_mode = "workspace-write"`:     {{ask, `<approvals_reviewer="user">`, "bubblewrap"}, {full, never, hint}},
+		`approval_policy = "untrusted"`:        {{`<approvals_reviewer="user">`, "bubblewrap"}, {full, never, ask, hint}},
+	} {
+		out := start(config)
+		for _, s := range append(want[0], "Run `wei guide` before", "<resume>\n<01a2>\n") {
+			if !strings.Contains(out, s) {
+				t.Errorf("config %q: no %s in\n%s", config, s, out)
+			}
+		}
+		for _, s := range want[1] {
+			if strings.Contains(out, s) {
+				t.Errorf("config %q: %s in\n%s", config, s, out)
+			}
+		}
 	}
 }

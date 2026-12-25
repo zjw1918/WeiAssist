@@ -295,6 +295,9 @@ internal fun NewPaneSheet(vm: AppViewModel, now: Snapshot, workspace: String, ta
                 stringResource(when (type) { "claude" -> R.string.ws_installs_ubuntu; "agy" -> R.string.ws_agy_missing; else -> R.string.ws_installs }, kindName(type)),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (type == "codex") Text(
+                stringResource(R.string.ws_codex_full_access), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(stringResource(R.string.ws_where), style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 now.workspaces.forEach { w -> FilterChip(selected = where == w.id, onClick = { where = w.id }, label = { Text(w.name) }) }
