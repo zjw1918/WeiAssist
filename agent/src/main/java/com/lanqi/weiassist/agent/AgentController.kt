@@ -71,7 +71,7 @@ class AgentController(context: Context) {
     private val accounts: CoreAccounts = pi
     /** The app's side of every core's tool calls (registered below). */
     private val tools = ToolHost()
-    private val phone = PhoneActions(appContext)
+    private val phone = PhoneActions(appContext).also { it.beforeOpen = workspaces::beforeOpen }
     /** The phone tools' behavior and safety, for every core (see PhoneTools). */
     private val phoneTools = com.lanqi.weiassist.phone.PhoneTools(::runPhone)
     /** Sessions the supervisor started in its current task (see ToolRouter.MAX_CREATES). */

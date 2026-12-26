@@ -13,6 +13,9 @@ class PhoneActions(private val context: Context) {
 
     fun cancelWaits() { generation.incrementAndGet() }
 
+    /** Called with the package of an app before it is opened on the phone's own screen. */
+    var beforeOpen: suspend (pkg: String) -> Unit = {}
+
     /**
      * Per session: the app in front of the phone's own screen after its last action in the current run (none
      * yet: the run hasn't acted). Tells "the user came back to 小维助手 to look" (wait for them) from "the task
@@ -502,15 +505,17 @@ class PhoneActions(private val context: Context) {
         }.ifEmpty { null }
     }
 
-    private fun openApp(svc: AgentAccessibilityService, app: String, url: String): String {
+    private suspend fun openApp(svc: AgentAccessibilityService, app: String, url: String): String {
         if (url.isNotEmpty()) {
             val (label, component) = resolveLink(url, app).getOrElse { return it.message.orEmpty() }
+            beforeOpen(component.substringBefore('/'))
             svc.openApp(view(url, null).setComponent(android.content.ComponentName.unflattenFromString(component)))
             return "opened the link in $label (${component.substringBefore('/')})"
         }
         val (label, component) = resolveApp(app).getOrElse { return it.message.orEmpty() }
         val pkg = component.substringBefore('/')
         val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return "\"$app\" can't be launched."
+        beforeOpen(pkg)
         svc.openApp(intent)
         return "opened $label ($pkg)"
     }

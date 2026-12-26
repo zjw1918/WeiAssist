@@ -1,8 +1,11 @@
 package com.lanqi.weiassist.agent
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.lanqi.weiassist.core.SecureStore
+import com.lanqi.weiassist.workspace.Pane
+import com.lanqi.weiassist.workspace.PaneState
 import com.lanqi.weiassist.workspace.Snapshot
 import com.lanqi.weiassist.workspace.Wei
 import com.lanqi.weiassist.workspace.WeiAddress
@@ -60,6 +63,10 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     val phone: StateFlow<Boolean> = _phone.asStateFlow()
     fun setPhone(on: Boolean) { prefs.edit().putBoolean(KEY_PHONE, on).apply(); _phone.value = on }
 
+    private val guard = TermuxGuard(app, termux)
+    /** An app is about to be opened on the phone's own screen (see [TermuxGuard.shield]). */
+    suspend fun beforeOpen(pkg: String) = guard.shield(pkg)
+
     /** Does what they do themselves with the phone's tools; set by the owner. */
     var panePhone: PanePhone? = null
 
@@ -70,6 +77,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
                 if (on) launch { panePhone?.let { p -> Wei.servePhone(a, PanePhone.tools()) { pane, name, args -> use(p, pane, name, args) } } }
                 Wei.watch(a).collect { now ->
                     _state.value = State.On(now)
+                    guard.hold(now.panes.any { it.runs })
                     withContext(Dispatchers.Main) { panePhone?.onPanes(now.panes) }
                 }
             }
@@ -139,10 +147,39 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             if (_state.value is State.On) {
                 delay(1_000)
                 known?.let { k -> try { watch(k) } catch (_: IOException) { } }
+                val was = (_state.value as? State.On)?.now
                 _state.value = State.Starting
+                if (was != null && revive(was)) continue
+                // Looks at it from before the loss don't count: Termux may have to come to the front, or the user ended it.
+                seen = if (TermuxGuard.appVisible()) NEVER else wakes.value
             }
+            guard.hold(false)
             wakes.first { it != seen }
         }
+    }
+
+    /** When the phone ended Termux and it was got back, lately. */
+    private val revivals = ArrayDeque<Long>()
+
+    /**
+     * The phone ended Termux ([was]: how things stood): start it again, and the agents that were at work, which go on in their
+     * conversations. Those that had finished wait for the user, as ever. Not without end: a phone that is too full stays so.
+     */
+    private suspend fun revive(was: Snapshot): Boolean {
+        val atWork = atWork(was.panes)
+        if (atWork.isEmpty() || !guard.endedByPhone()) return false
+        val now = SystemClock.elapsedRealtime()
+        while (revivals.isNotEmpty() && now - revivals.first() > REVIVALS_MS) revivals.removeFirst()
+        if (revivals.size >= REVIVALS) { Log.w(TAG, "Termux was ended again: left to the user"); return false }
+        revivals += now
+        Log.i(TAG, "the phone ended Termux: starting it and ${atWork.size} agents again")
+        if (address() == null) return false
+        for (p in atWork) {
+            // wei sees a moment after its start what is gone.
+            for (i in 1..5) { if (again(p.id).isSuccess) break; delay(1_000) }
+            request(JSONObject().put("op", "send").put("pane", p.id).put("text", REVIVED)).onFailure { Log.w(TAG, "${p.name} was not told: ${it.message}") }
+        }
+        return true
     }
 
     /** Where wei listens, installed and started first if need be; null (and [state] says why) when it can't be. */
@@ -159,6 +196,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
 
     private suspend fun start(): WeiAddress? {
         termux.setupProblem()?.let { return problem(it, needsSetup = true) }
+        if (!guard.up()) return problem(Termux.NO_ANSWER, needsSetup = false)
         // Its own command, which stays: what wei starts belongs to it (wei/main.go, keep). Without wei there it does nothing.
         fun keep() = termux.begin(arrayOf("-c", KEEP, "bash", version), "workspaces")
         keep()
@@ -275,6 +313,16 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         private const val NO_TOOLS = 11
         private const val WRONG_PROCESSOR = 12
         private const val REFUSED = 1000 // no exit code of a program
+        private const val NEVER = -1
+        private const val REVIVALS = 3
+        private const val REVIVALS_MS = 30 * 60_000L
+        /** The agents that were in the middle of something, and can go on with it. Pure, for tests. */
+        internal fun atWork(panes: List<Pane>) = panes.filter { it.isAgent && it.runs && it.resumes && it.state == PaneState.Working }
+
+        /** What an agent is told that was started again. */
+        internal const val REVIVED = "From WeiAssist, not the user: the phone ran short of memory and ended Termux while you were at work, " +
+            "and you with it. You were started again in the same conversation. Whatever you did last may not have happened, and programs " +
+            "you had running are gone. Look at how things stand now, on the phone's screen too if you were using it, and go on with your task."
 
         /** $1 = this app's version of wei. */
         private val START = """

@@ -374,6 +374,12 @@ class Termux(context: Context) {
      */
     internal fun begin(args: Array<String>, label: String) { start(command(args, label)) }
 
+    /** Its service that takes commands. */
+    internal fun service() = Intent(ACTION_RUN).setComponent(ComponentName(PACKAGE, "com.termux.app.RunCommandService"))
+
+    /** Whether the phone lets this app hand it a command now, starting it if need be. */
+    internal fun starts(): Boolean = start(command(arrayOf("-c", "exit 0"), "check")) == null
+
     /**
      * Copy [path] (relative to session [session]'s folder, or absolute) out of Termux into [dest], at most [maxBytes]:
      * Termux's curl uploads it to a one-shot endpoint in this app ([LoopbackTransfer]). Returns null when it
@@ -677,7 +683,7 @@ class Termux(context: Context) {
     }
 
     /** A RUN_COMMAND for bash with [args], in the background. */
-    private fun command(args: Array<String>, label: String) = Intent(ACTION_RUN).setComponent(ComponentName(PACKAGE, "com.termux.app.RunCommandService"))
+    private fun command(args: Array<String>, label: String) = service()
         .putExtra("com.termux.RUN_COMMAND_PATH", "$PREFIX/bin/bash")
         .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
         .putExtra("com.termux.RUN_COMMAND_WORKDIR", HOME)
@@ -687,8 +693,8 @@ class Termux(context: Context) {
     /** Hand [intent] to Termux; why it couldn't be, or null. */
     private fun start(intent: Intent): String? = try {
         // Termux's service goes foreground at once; the agent's own foreground service lets us start it.
-        if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
-        null
+        // Null without an exception: the phone's own rules don't allow it (ColorOS, after it has ended Termux).
+        if ((if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)) == null) NO_ANSWER else null
     } catch (e: Exception) {
         Log.w(TAG, "RUN_COMMAND failed", e)
         e.message ?: e.javaClass.simpleName

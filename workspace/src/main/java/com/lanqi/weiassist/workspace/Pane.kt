@@ -41,9 +41,12 @@ data class Pane(
     val queued: Int = 0,
     val typing: Boolean = false,
     val menu: Boolean = false,
+    /** It said how its conversation is continued: started again, it goes on there. */
+    val resumes: Boolean = false,
 ) {
     val isAgent get() = type != "shell" && type != "ubuntu" && type != "command"
-
+    /** Its program runs, whatever it does. */
+    val runs get() = !stopped && !asleep && !exited
 
     enum class Need { You, Failed, Done, Working, Nothing }
 
@@ -73,6 +76,7 @@ data class Pane(
             seen = o.optBoolean("seen", true), exited = o.optBoolean("exited"), code = o.optInt("code"),
             stopped = o.optBoolean("stopped"), asleep = o.optBoolean("asleep"), waking = o.optBoolean("waking"), keepAwake = o.optBoolean("keepAwake"),
             queued = o.optInt("queued"), typing = o.optBoolean("typing"), menu = o.optBoolean("menu"),
+            resumes = (o.optJSONArray("resume")?.length() ?: 0) > 0,
         )
     }
 }

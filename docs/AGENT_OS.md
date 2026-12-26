@@ -334,8 +334,16 @@ on the Realme with a touch screen made by Android's `uinput` command, not with a
 **In a real game** (that match) a touch held back a card the agent was about to play, and it got the new screen instead. Still weak: 31 of 44
 `native_steps` calls had one step, and 54 `native_wait` calls stood beside them, as a game's slow screens are not waited out.
 
-**ColorOS can still end Termux itself** when memory is short and the app is switched (2026-12-26, Hearthstone open, 1.7 GB free): all panes
-stop, and it refuses WeiAssist's start of Termux until the user opens Termux. Their conversations are kept.
+**ColorOS ends Termux itself** when memory gets very short; a big game alone is enough (2026-12-26, 914 MB free). It gives every app
+a score, and ends those at or below a limit that rises to 79 as memory shrinks: the two apps used last have 84, others among the recent
+apps 56, the rest 8 or less (`OOM UidInfo` and `MemoryGuardAction` in the log). A better process rank, by a binding from WeiAssist, didn't
+save Termux, nor did locking it among the recent apps. Being the app used just before the one in front did. So (`TermuxGuard`):
+
+- When an app is opened for a task on the phone's own screen while agents run, Termux is shown for an instant first (OPPO, realme, OnePlus).
+  With that it came through seven clean-ups, down to 592 MB. An app the user opens by hand has no such help.
+- If Termux is ended all the same, WeiAssist starts it again. ColorOS refuses that in the background, so its screen is opened, and the app
+  that was in front comes back. The agents that were at work go on in their conversations and are told what happened; at most three times
+  in half an hour, and not when the user forced Termux to stop. Tried with Claude Code only, also in the middle of using the phone.
 
 **Not tried yet:** Pi with the tools, and `gesture`, links, the new waits and the bar's Show on an agent's own (virtual) display.
 
