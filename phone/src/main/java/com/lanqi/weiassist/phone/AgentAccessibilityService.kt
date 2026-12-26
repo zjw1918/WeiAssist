@@ -126,10 +126,10 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** After an app was started from [before]: wait until another one is in front, at most [maxMs]. */
-    suspend fun awaitLeft(before: CharSequence?, maxMs: Long = 2_500) {
+    /** After an app was started: wait until none of [before] is in front any more, but another one, at most [maxMs]. */
+    suspend fun awaitLeft(before: Set<String>, maxMs: Long = 5_000) {
         val start = android.os.SystemClock.uptimeMillis()
-        while (rootInActiveWindow?.packageName.let { it == null || it == before } && android.os.SystemClock.uptimeMillis() - start < maxMs) delay(50)
+        while (rootInActiveWindow?.packageName.let { it == null || it.toString() in before } && android.os.SystemClock.uptimeMillis() - start < maxMs) delay(50)
     }
 
     fun front(): CharSequence? = rootInActiveWindow?.packageName

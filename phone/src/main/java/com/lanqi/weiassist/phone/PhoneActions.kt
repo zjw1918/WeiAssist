@@ -13,8 +13,8 @@ class PhoneActions(private val context: Context) {
 
     fun cancelWaits() { generation.incrementAndGet() }
 
-    /** Called with the package of an app before it is opened on the phone's own screen. */
-    var beforeOpen: suspend (pkg: String) -> Unit = {}
+    /** Called with the package of an app before it is opened on the phone's own screen; returns the one it showed meanwhile, if any. */
+    var beforeOpen: suspend (pkg: String) -> String? = { null }
 
     /**
      * Per session: the app in front of the phone's own screen after its last action in the current run (none
@@ -359,14 +359,8 @@ class PhoneActions(private val context: Context) {
 
     private suspend fun act(svc: AgentAccessibilityService, action: String, a: JSONObject): String {
         val since = android.os.SystemClock.uptimeMillis()
-        val before = if (action == "open_app") svc.front() else null
         // Every action returns only once the screen has settled, so that the next read sees the result.
         suspend fun String.settled() = also { settle(svc, 0, action, a, since) }
-        suspend fun String.opened() = also {
-            // "opened Settings (com.android.settings)": else nothing was started.
-            if (startsWith("opened") && before != null && !endsWith("($before)")) svc.awaitLeft(before)
-            settle(svc, 0, action, a, since, maxMs = 5_000)
-        }
         return when (action) {
             "read_screen" -> svc.readScreen()
             "tap" -> svc.tap(a.getInt("id")).settled()
@@ -382,7 +376,7 @@ class PhoneActions(private val context: Context) {
             "scroll" -> svc.scroll(a.optInt("id", -1), a.getString("direction") == "forward").settled()
             "swipe" -> svc.swipe(a.getString("direction"), a.optDouble("fraction", 0.6).toFloat()).settled()
             "press_key" -> (if (a.getString("key") == "enter") (if (svc.imeEnter(null)) "pressed enter" else NO_ENTER) else svc.pressKey(a.getString("key"))).settled()
-            "open_app" -> openApp(svc, a.optString("app"), a.optString("url")).opened()
+            "open_app" -> openApp(svc, a)
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"))
             else -> "unknown action"
         }
@@ -516,18 +510,26 @@ class PhoneActions(private val context: Context) {
         }.ifEmpty { null }
     }
 
-    private suspend fun openApp(svc: AgentAccessibilityService, app: String, url: String): String {
+    private suspend fun openApp(svc: AgentAccessibilityService, a: JSONObject): String {
+        val (app, url) = a.optString("app") to a.optString("url")
+        suspend fun open(pkg: String, intent: Intent) {
+            val before = svc.front()?.toString()
+            val shown = beforeOpen(pkg)
+            val since = android.os.SystemClock.uptimeMillis()
+            svc.openApp(intent)
+            // The screen is to be the app's, not that of what was in front until it came.
+            (setOfNotNull(before, shown) - pkg).let { if (it.isNotEmpty()) svc.awaitLeft(it) }
+            settle(svc, 0, "open_app", a, since, maxMs = 5_000)
+        }
         if (url.isNotEmpty()) {
             val (label, component) = resolveLink(url, app).getOrElse { return it.message.orEmpty() }
-            beforeOpen(component.substringBefore('/'))
-            svc.openApp(view(url, null).setComponent(android.content.ComponentName.unflattenFromString(component)))
+            open(component.substringBefore('/'), view(url, null).setComponent(android.content.ComponentName.unflattenFromString(component)))
             return "opened the link in $label (${component.substringBefore('/')})"
         }
         val (label, component) = resolveApp(app).getOrElse { return it.message.orEmpty() }
         val pkg = component.substringBefore('/')
         val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return "\"$app\" can't be launched."
-        beforeOpen(pkg)
-        svc.openApp(intent)
+        open(pkg, intent)
         return "opened $label ($pkg)"
     }
 

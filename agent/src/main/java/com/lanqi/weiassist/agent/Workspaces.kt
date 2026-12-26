@@ -65,7 +65,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
 
     private val guard = TermuxGuard(app, termux)
     /** An app is about to be opened on the phone's own screen (see [TermuxGuard.shield]). */
-    suspend fun beforeOpen(pkg: String) = guard.shield(pkg)
+    suspend fun beforeOpen(pkg: String): String? = guard.shield(pkg)
 
     /** Does what they do themselves with the phone's tools; set by the owner. */
     var panePhone: PanePhone? = null

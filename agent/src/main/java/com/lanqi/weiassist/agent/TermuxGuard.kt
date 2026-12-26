@@ -59,11 +59,12 @@ class TermuxGuard(context: Context, private val termux: Termux) {
         app.packageManager.getApplicationInfo(Termux.PACKAGE, 0).flags and ApplicationInfo.FLAG_STOPPED == 0
     }.getOrDefault(false)
 
-    /** App [next] is about to be opened on the phone's own screen: show Termux for an instant, so that it is the one used before. */
-    suspend fun shield(next: String) {
-        val svc = AgentAccessibilityService.instance ?: return
-        if (!scores || !held || next == Termux.PACKAGE || svc.front() == next) return
-        if (show(Termux.PACKAGE) && comesToFront(SHOWN_MS)) delay(SEEN_MS)
+    /** App [next] is about to be opened on the phone's own screen: show Termux for an instant, so that it is the one used before. Returns it when shown. */
+    suspend fun shield(next: String): String? {
+        val svc = AgentAccessibilityService.instance ?: return null
+        if (!scores || !held || next == Termux.PACKAGE || svc.front() == next || !show(Termux.PACKAGE)) return null
+        if (comesToFront(SHOWN_MS)) delay(SEEN_MS)
+        return Termux.PACKAGE
     }
 
     /**

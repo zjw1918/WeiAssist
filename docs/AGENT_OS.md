@@ -345,6 +345,7 @@ save Termux, nor did locking it among the recent apps. Being the app used just b
 
 - When an app is opened for a task on the phone's own screen while agents run, Termux is shown for an instant first (OPPO, realme, OnePlus).
   With that it came through seven clean-ups, down to 592 MB. An app the user opens by hand has no such help.
+  The action's result waits until Termux has left the front again: an app slow to start gave Termux's screen before (2 of 4 links with Chrome ended, now none of 15).
 - If Termux is ended all the same, WeiAssist starts it again. ColorOS refuses that in the background, so its screen is opened, and the app
   that was in front comes back. The agents that were at work go on in their conversations and are told what happened; at most three times
   in half an hour, and not when the user forced Termux to stop. Tried with Claude Code only, also in the middle of using the phone.
