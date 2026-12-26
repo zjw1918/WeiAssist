@@ -12,15 +12,24 @@ class PhoneToolsTest {
     private val sendScreen = "app: com.google.android.gm\n[1] EditText \"Subject\" hint=\"Subject\" editable\n[2] ImageButton (Send) clickable\n[3] TextView \"Inbox\""
 
     /** A fake phone: answers read_screen with [screen], label_at with [labelAt], and records every action. */
-    private class Fake(var screen: String = "app: x", var labelAt: String = "") {
+    private class Fake(var screen: String = "app: x\n[1] View\n[2] View\n[3] View", var labelAt: String = "") {
         val actions = mutableListOf<Pair<String, String>>()
         val asked = mutableListOf<PhoneTools.Confirmation>()
         var allow = true
+        var shot = "error: no picture"
+        /** What is at some points (by x), and what some actions answer. */
+        val labels = mutableMapOf<Int, String>()
+        val says = mutableMapOf("tap_at" to "tapped", "drag" to "dragged")
+        /** The screen each action leaves, by how often one was done. */
+        var leaves: (action: String, args: JSONObject) -> String? = { _, _ -> null }
         val tools = PhoneTools { _, action, args ->
             actions += action to args.toString()
+            leaves(action, args)?.let { screen = it }
             when (action) {
                 "read_screen" -> screen
-                "label_at" -> labelAt
+                "label_at" -> labels[args.getInt("x")] ?: labelAt
+                "screenshot" -> shot
+                in says -> says.getValue(action)
                 else -> "did $action"
             }
         }
@@ -30,8 +39,9 @@ class PhoneToolsTest {
     private fun args(vararg p: Pair<String, Any>) = JSONObject().apply { p.forEach { (k, v) -> put(k, v) } }
 
     @Test fun `an action returns its result, then the screen it left`() = runBlocking {
-        val f = Fake(screen = "app: x\n[1] TextView \"hi\"")
-        assertEquals("did tap${PhonePolicy.SCREEN_NOW}app: x\n[1] TextView \"hi\"", f.tools.call("s", "tap", args("id" to 1)))
+        val screen = "app: x\n[1] TextView \"hi\"\n[2] Button \"a\"\n[3] Button \"b\""
+        val f = Fake(screen = screen)
+        assertEquals("did tap${PhonePolicy.SCREEN_NOW}$screen", f.tools.call("s", "tap", args("id" to 1)))
         assertEquals(listOf("tap", "read_screen"), f.actions.map { it.first })
         assertEquals("""{"id":1}""", f.actions[0].second) // arguments reach the phone as given
     }
@@ -43,6 +53,171 @@ class PhoneToolsTest {
         assertEquals(listOf("read_screen", "screenshot"), f.actions.map { it.first })
         assertTrue(f.tools.call("s", "wait", args("ms" to -5)).startsWith("waited${PhonePolicy.SCREEN_NOW}"))
         assertTrue(runCatching { f.tools.call("s", "uninstall", JSONObject()) }.isFailure)
+    }
+
+    @Test fun `where the screen can't be read, an action returns its picture too`() = runBlocking {
+        val shot = Shot("/9j/AAAA", 2400, 1080, 1600, 720)
+        val f = Fake(screen = "app: game  screen: 2400x1080\n").apply { this.shot = shot.pack() }
+        val (text, picture) = Shot.split(f.tools.call("s", "tap_at", args("x" to 1, "y" to 2)))
+        assertEquals("tapped${PhonePolicy.SCREEN_NOW}app: game  screen: 2400x1080", text)
+        assertEquals(shot, picture)
+        assertEquals("""{"settled":true}""", f.actions.last().second)
+        // Without one (a protected window) the text is all there is; and the assistant's own screen is never pictured.
+        f.shot = "error: protected"
+        assertEquals("tapped${PhonePolicy.SCREEN_NOW}app: game  screen: 2400x1080\n", f.tools.call("s", "tap_at", args("x" to 1, "y" to 2)))
+        val own = Fake(screen = "The assistant app itself is in front").apply { this.shot = shot.pack() }
+        own.tools.call("s", "wait", args("ms" to 0))
+        assertEquals(listOf("read_screen"), own.actions.map { it.first })
+    }
+
+    @Test fun `a web page that draws itself is pictured, however much the browser around it says`() = runBlocking {
+        val shot = Shot("/9j/AAAA", 1080, 2400, 720, 1600)
+        val bar = "app: chrome  screen: 1080x2400\n[1] Home\n[2] Address\n[3] Tabs\n[4] More\n"
+        val f = Fake(screen = bar).apply { this.shot = shot.pack() }
+        assertEquals(null, Shot.split(f.tools.call("s", "tap_at", args("x" to 1, "y" to 2))).second)
+        f.screen = bar + PhonePolicy.DRAWN_PAGE + "\n"
+        assertEquals(shot, Shot.split(f.tools.call("s", "tap_at", args("x" to 1, "y" to 2))).second)
+    }
+
+    @Test fun `waiting for a place to change is the phone's to do`() = runBlocking {
+        val f = Fake().apply { says["watch"] = "5,6 changed after 12 s" }
+        assertTrue(f.tools.call("s", "wait", args("ms" to 60000, "x" to 5, "y" to 6)).startsWith("5,6 changed after 12 s"))
+        assertEquals(listOf("watch", "read_screen"), f.actions.map { it.first })
+    }
+
+    private fun turn(vararg s: JSONObject) = JSONObject().put("steps", org.json.JSONArray(s.toList()))
+
+    @Test fun `a whole turn is one call, each move after the last has settled`() = runBlocking {
+        val f = Fake()
+        val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 200), args("x" to 7, "y" to 8)))
+        assertTrue(said, said.startsWith("1. dragged\n2. tapped${PhonePolicy.SCREEN_NOW}"))
+        assertEquals(listOf("drag", "settle", "label_at", "tap_at", "read_screen"), f.actions.map { it.first })
+        assertEquals(JSONObject("""{"x1":1,"y1":2,"x2":100,"y2":200}""").toString(), JSONObject(f.actions[0].second).toString())
+    }
+
+    @Test fun `a turn stops at a button the user is asked about, wherever it comes up`() = runBlocking {
+        val f = Fake().apply { labels[7] = "立即购买" }
+        val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2), args("x" to 7, "y" to 8), args("x" to 9, "y" to 9)))
+        assertTrue(said, said.startsWith("1. tapped\nstep 2 of 3 not done: ${PhonePolicy.ASK_ALONE}"))
+        assertEquals(1, f.actions.count { it.first == "tap_at" })
+        // A drag that ends where it began is a tap as well.
+        assertTrue("not done" in f.tools.call("s", "steps", turn(args("x" to 7, "y" to 8, "to_x" to 9, "to_y" to 8))))
+        // After typing where nothing can be read, any tap may be Send.
+        val blind = Fake()
+        blind.tools.call("s", "type_text", args("text" to "在吗"))
+        assertTrue("step 1 of 1 not done" in blind.tools.call("s", "steps", turn(args("x" to 1, "y" to 2))))
+        assertTrue(blind.actions.none { it.first == "tap_at" })
+    }
+
+    @Test fun `a turn ends with a move that fails, a bad step, or too many`() = runBlocking {
+        val f = Fake().apply { says["drag"] = "stopped by the user" }
+        assertTrue(f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 2), args("x" to 1, "y" to 2))).startsWith("step 1 of 2 not done: stopped by the user"))
+        assertTrue(f.actions.none { it.first == "tap_at" })
+        assertTrue("step 1 of 1 not done" in f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 3))))
+        assertTrue(f.tools.call("s", "steps", JSONObject()).startsWith("Give steps"))
+        val many = Array(PhonePolicy.MAX_BATCH + 2) { args("x" to 1, "y" to 2) }
+        assertTrue("The other 2 were not done" in f.tools.call("s", "steps", turn(*many)))
+        assertEquals(PhonePolicy.MAX_BATCH, f.actions.count { it.first == "tap_at" })
+    }
+
+    private val page1 = "app: c\n[1] EditText (Name) editable focused @5,10\n[2] EditText (City) editable @5,20\n[3] Button \"Next\" clickable @5,30\n"
+    private val page2 = "app: c\n[1] TextView \"Step 2\" @5,5\n[2] EditText (Hotel) editable @5,10\n[3] Button \"Next\" clickable @5,30\n[4] Button \"Delete\" clickable @5,40\n"
+
+    private fun form() = Fake(page1).apply {
+        says += mapOf("type_text" to "typed into it", "tap" to "tapped it", "press_key" to "pressed it", "swipe" to "swiped it", "long_press" to "long-pressed it")
+        leaves = { a, _ -> if (a == "tap") page2 else null }
+    }
+    private fun Fake.did(action: String) = actions.filter { it.first == action }.map { JSONObject(it.second) }
+
+    @Test fun `a form over two pages is one call, by ids and by words`() = runBlocking {
+        val f = form()
+        f.tools.call("s", "read_screen", JSONObject())
+        val said = f.tools.call("s", "steps", turn(args("id" to 1, "type" to "Ann"), args("id" to 2, "type" to "Rome"), args("tap" to "next"),
+            args("expect" to "step 2"), args("into" to "Hotel", "type" to "Sol"), args("key" to "back"), args("swipe" to "up")))
+        assertTrue(said, said.startsWith("1. typed into it\n2. typed into it\n3. tapped it\n4. \"step 2\" is there\n5. typed into it\n6. pressed it\n7. swiped it${PhonePolicy.SCREEN_NOW}"))
+        assertEquals(listOf(1, 2, 2), f.did("type_text").map { it.getInt("id") })
+        assertEquals(listOf("Ann", "Rome", "Sol"), f.did("type_text").map { it.getString("text") })
+        assertTrue("where elements can be read, nothing waits for the picture", f.did("settle").isEmpty())
+    }
+
+    @Test fun `an id nobody has read is not tapped`() = runBlocking {
+        val f = form()
+        assertTrue("there was no element [3]" in f.tools.call("s", "steps", turn(args("id" to 3))))
+        assertTrue(f.did("tap").isEmpty())
+    }
+
+    @Test fun `an id is the element it was, wherever it is listed now`() = runBlocking {
+        val f = form()
+        f.tools.call("s", "read_screen", JSONObject())
+        // A banner comes up on top, and what was typed is now the first field's text.
+        f.leaves = { a, _ -> if (a == "type_text") "app: c\n[1] TextView \"Saved\" @5,1\n[2] EditText \"Ann\" (Name) editable @5,10\n[3] EditText (City) editable focused @5,20\n[4] Button \"Next\" clickable @5,30\n" else null }
+        f.tools.call("s", "steps", turn(args("id" to 1, "type" to "Ann"), args("id" to 2, "type" to "Rome"), args("id" to 1, "type" to "Bea")))
+        assertEquals(listOf(1, 3, 2), f.did("type_text").map { it.getInt("id") })
+    }
+
+    @Test fun `of several alike, an id is the same one as before`() = runBlocking {
+        val rows = "app: c\n[1] TextView \"Cart\" @1,1\n[2] Button \"+\" clickable @9,10\n[3] Button \"+\" clickable @9,20\n"
+        val f = form().apply { screen = rows; leaves = { a, _ -> if (a == "tap") rows.replace("@9,10", "@9,12").replace("@9,20", "@9,22") else null } }
+        f.tools.call("s", "read_screen", JSONObject())
+        f.tools.call("s", "steps", turn(args("id" to 2), args("id" to 3)))
+        assertEquals(listOf(2, 3), f.did("tap").map { it.getInt("id") })
+        // By words alone it can't be told which one is meant.
+        assertTrue("there are 2 of \"+\" now" in f.tools.call("s", "steps", turn(args("tap" to "+"))))
+    }
+
+    @Test fun `a batch stops where the screen isn't as thought, and at what the user is asked about`() = runBlocking {
+        val f = form()
+        f.tools.call("s", "read_screen", JSONObject())
+        assertTrue("step 2 of 3 not done: \"Pay by card\" is not on the screen now" in f.tools.call("s", "steps", turn(args("tap" to "Next"), args("tap" to "Pay by card"), args("key" to "back"))))
+        assertTrue(f.did("press_key").isEmpty())
+        // By words, by id (the last screen has it), and Enter after typing where nothing can be read.
+        assertTrue(PhonePolicy.ASK_ALONE in f.tools.call("s", "steps", turn(args("tap" to "Delete"))))
+        assertTrue(PhonePolicy.ASK_ALONE in f.tools.call("s", "steps", turn(args("id" to 4))))
+        assertTrue(PhonePolicy.ASK_ALONE in f.tools.call("s", "steps", turn(args("type" to "hi", "submit" to true))))
+        assertTrue(PhonePolicy.ASK_ALONE in f.tools.call("s", "steps", turn(args("type" to "hi"), args("key" to "enter"))))
+        assertEquals(1, f.did("tap").size)
+        // Two things in one step, and an answer that says it didn't work.
+        assertTrue("make them steps of their own" in f.tools.call("s", "steps", turn(args("key" to "back", "swipe" to "up"))))
+        f.says["type_text"] = "typed into it; could not press enter"
+        assertTrue("step 1 of 2 not done" in f.tools.call("s", "steps", turn(args("into" to "Hotel", "type" to "x", "submit" to true), args("key" to "back"))))
+    }
+
+    @Test fun `stopped while a batch looks for its element, it ends there`() = runBlocking {
+        val f = form().apply { leaves = { a, _ -> if (a == "tap") "stopped by the user" else null } }
+        f.tools.call("s", "read_screen", JSONObject())
+        assertTrue("step 2 of 2 not done: stopped by the user" in f.tools.call("s", "steps", turn(args("id" to 3), args("tap" to "Next"))))
+        assertEquals(1, f.did("tap").size)
+    }
+
+    @Test fun `a long press and a finger of a gesture are judged as a tap is`() = runBlocking {
+        val f = Fake(sendScreen, labelAt = "删除").apply { allow = false }
+        f.tools.call("s", "read_screen", JSONObject())
+        assertEquals(PhonePolicy.DECLINED, f.check("long_press", args("id" to 2)))
+        assertEquals(PhonePolicy.DECLINED, f.check("long_press", args("x" to 5, "y" to 5)))
+        fun finger(vararg p: Pair<Int, Int>) = JSONObject().put("points", org.json.JSONArray(p.map { (x, y) -> args("x" to x, "y" to y) }))
+        fun gesture(vararg f: JSONObject) = JSONObject().put("fingers", org.json.JSONArray(f.toList()))
+        assertEquals(PhonePolicy.DECLINED, f.check("gesture", gesture(finger(100 to 100, 400 to 100), finger(900 to 900))))
+        assertEquals("删除", f.asked.last().label)
+        assertNull("a zoom presses nothing", f.check("gesture", gesture(finger(100 to 100, 400 to 100), finger(90 to 90, 10 to 10))))
+    }
+
+    @Test fun `one element's whole text leaves the ids as they are, and a close-up says which part`() = runBlocking {
+        val f = Fake().apply { says["read_text"] = "all of it" }
+        assertEquals("all of it", f.tools.call("s", "read_screen", args("id" to 2)))
+        assertEquals(listOf("read_text"), f.actions.map { it.first })
+        f.tools.call("s", "screenshot", args("x1" to 1, "y1" to 2, "x2" to 3, "y2" to 4))
+        assertEquals(4, f.did("screenshot").single().length())
+    }
+
+    @Test fun `only links that show something are opened`() {
+        listOf("https://a.b/c?d=e&f='g'", "geo:0,0?q=Lisbon", "tel:123", "HTTP://127.0.0.1:80").forEach { assertNull(it, PhonePolicy.openable(it)) }
+        listOf("", "example.com", "file:///data/x", "content://x", "intent:#Intent;end", "javascript:alert(1)", "alipays://pay", "https://a b", "https://a\nb").forEach { assertTrue(it, PhonePolicy.openable(it) != null) }
+    }
+
+    @Test fun `each move of a turn counts towards the limit`() = runBlocking {
+        val f = Fake()
+        repeat(PhonePolicy.MAX_STEPS / 10) { i -> assertNull(f.check("steps", turn(*Array(10) { args("x" to i * 100, "y" to 2) }))) }
+        assertEquals(PhonePolicy.STEP_LIMIT, f.check("steps", turn(args("x" to 1, "y" to 2))))
     }
 
     @Test fun `a tap on Send asks the user, with the button's label`() = runBlocking {

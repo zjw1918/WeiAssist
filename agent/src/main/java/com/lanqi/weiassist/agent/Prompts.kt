@@ -24,7 +24,7 @@ object Prompts {
 
     /**
      * The sections of a session's prompt, in order. The supervisor manages sessions: its persona only. Others: chat or
-     * phone persona; the web guide; the file guide (where paths lead, the phone's storage if allowed); the Termux bash guide with Termux; the messaging app's, with how files travel when it has Termux.
+     * phone persona, with how to play games; the web guide; the file guide (where paths lead, the phone's storage if allowed); the Termux bash guide with Termux; the messaging app's, with how files travel when it has Termux.
      */
     fun forSession(s: SessionSummary, name: String): List<PromptSection> {
         fun section(id: String, joiner: String = "", forTool: String? = null) =
@@ -32,6 +32,7 @@ object Prompts {
         if (s.supervisor) return listOf(section("supervisor"), section("ask", "\n\n", forTool = "native_ask_user_question"))
         return buildList {
             add(section(if (s.phone) "phone" else "chat"))
+            if (s.phone) add(section("games", "\n\n", forTool = "native_steps"))
             add(section("web", "\n\n", forTool = "native_web_fetch"))
             add(section("ask", "\n\n", forTool = "native_ask_user_question"))
             add(section("files", "\n\n", forTool = "native_read"))

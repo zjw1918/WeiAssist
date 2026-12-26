@@ -186,4 +186,35 @@ class WeiTest {
         assertTrue("$error", error is java.io.IOException)
         assertEquals(listOf("0", "1"), listOf(seen.next(), seen.next()))
     }
+
+    @Test fun doesWhatAgentsAskOfThePhone() = runBlocking {
+        val seen = Seen()
+        val lines = LinkedBlockingQueue<String>()
+        kotlin.concurrent.thread {
+            accept().run {
+                seen.q.add("${request.getString("op")} ${request.getJSONArray("tools").length()} ${request.getString("token")}")
+                line("""{"panes":null}""")
+                line("""{"id":1,"pane":"p1","name":"slow","args":{}}""")
+                line("""{"id":2,"pane":"p2","name":"tap","args":{"id":7}}""")
+                val r = s.getInputStream().bufferedReader()
+                lines.add(r.readLine())
+                line("""{"id":1,"cancel":true}""")
+                line("""{"id":3,"pane":"p1","name":"tap"}""")
+                lines.add(r.readLine())
+                s.close()
+            }
+        }
+        val error = runCatching {
+            withTimeout(5000) {
+                Wei.servePhone(address, org.json.JSONArray("""[{"name":"tap"}]""")) { pane, name, args ->
+                    if (name == "slow") try { kotlinx.coroutines.awaitCancellation() } finally { seen.q.add("given up") }
+                    JSONObject().put("said", "$pane ${args.optInt("id")}")
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue("$error", error is java.io.IOException)
+        assertEquals(listOf("phone-serve 1 secret", "given up"), listOf(seen.next(), seen.next()))
+        val answers = lines.map { JSONObject(it) }
+        assertEquals(listOf(2 to "p2 7", 3 to "p1 0"), answers.map { it.getInt("id") to it.getJSONObject("result").getString("said") })
+    }
 }

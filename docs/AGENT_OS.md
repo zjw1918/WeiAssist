@@ -247,18 +247,63 @@ It is the same screen as Settings → Linux commands (Termux), without its two o
 
 ## Using the phone (phase 4)
 
-An agent asks the phone as it asks another agent: `wei ask phone "Open the app I installed and tell me what the first screen says"`.
-`PhoneDesk` gives that to WeiAssist's own assistant in an ordinary phone session, one per agent, and sends back its answer.
+Agents operate the phone's apps themselves, with the same tools as WeiAssist's own assistant (open an app, read the screen, tap,
+type, several moves at once…). No second model stands in between.
+
+```
+Claude Code ── MCP ── wei mcp PANE ── wei serve ── WeiAssist: PanePhone ── PhoneTools (checks) ── the screen
+```
 
 - **Off by default,** one switch for all agents: Settings → Agent workspaces → **Let agents use the phone**. It works while the app runs.
-- **Everything that holds for the user's phone tasks holds here,** because it is one: its own screen, watching, Pause and Stop, and the
-  question before Send, Pay or Delete. The session is called "For ann" and starts with who asked. It gets no Linux commands.
-- An agent's tasks go one after the other into the same session, so it remembers the ones before.
-- If WeiAssist was closed in the middle, the agent is told so, and nothing is done twice.
-- A task that repeats an action to no effect, or reaches 500 actions, does nothing more and reports how far it got; the agent can ask again, and it goes on in the same session.
+- **Each agent gets the tools at launch** (`wei/agent.sh`), and its user's own settings files stay as they are: Claude Code by
+  `--mcp-config`, Codex by `-c mcp_servers.phone…`, Pi by an extension, Antigravity by a folder of the pane's own (`--add-dir`).
+  `wei mcp` lists no tools until the user allows them, then tells the agent to look again. How to use them is in `wei/phone.md`.
+- **To the app it is a phone session like any other,** called "For ann", and `PanePhone` is the core that runs it. So its steps are shown,
+  it has its own screen, Pause and Stop work, and every call passes the same checks and the question before Send, Pay or Delete.
+  Because those checks are in the app, Claude Code and Codex don't ask once more for each tap. Antigravity does, by its own rules.
+- **A run lasts from an agent's first call until its turn is over,** or 5 minutes without a call: then the screen is free for others.
+  Stop holds until the agent's turn has ended. What the user writes in that session goes to the agent.
+- **Tokens:** a coding agent's tool list stays short where the agent loads tools when needed (Claude Code, Pi). How to play games comes
+  with the first picture only.
+- `wei ask phone "task"` is still there for what has no such tools (a script in a shell, an older agent): `PhoneDesk` gives the task to
+  WeiAssist's assistant in a phone session.
 
-The first plan was the phone tools themselves over MCP, per pane. That needs MCP settings in four different agents, a second way past
-the checks to keep right, and fills a coding agent's context with screens. It stays possible if tasks in words turn out too coarse.
+Until 2026-12-26 asking was the only way. In a real match of Hearthstone that was too slow: a model in the pane, another one for each move,
+and what the first knew did not reach the second.
+
+**Tried on the Realme, 2026-12-26**, with a small game drawn on a canvas in Chrome (hit a circle that moves, five times):
+
+| Agent | Hits / misses | Seconds per move |
+|---|---|---|
+| Claude Code (Sonnet 5.6, medium) | 5 / 0 | about 3 |
+| Antigravity (Gemini Helium, medium) | 5 / 0 | 8–10 (15 before the two fixes below) |
+| Codex (GPT-6.1 Terra, low) | 5 / 2 | 7–11 |
+
+Also seen to work: the card before Delete, Stop, and going on when the user asks again. What it took:
+
+- **Antigravity has no phone tools in its first turn** after a start or a wake: it starts MCP servers with that turn, after the model's list of
+  tools is made. A `PreInvocation` hook that waits comes too late as well. So its skill tells it to set itself a timer of 8 s and end its
+  turn; the next one has them. The timer must run out after the turn has ended: one of 1 s didn't help.
+- **A page that draws itself** (a canvas) stays an empty web view: each tap waited 3 s for its content. Now only the first does, and the
+  picture comes with the result although the browser's own buttons can be read.
+- **The notification shade:** an agent swiped it away under the finger that was about to press Stop. Now it waits until the shade is closed
+  (20 s at most, unless it opened it itself).
+
+**Several steps in one call** (`native_steps` with typing, elements, keys and `expect`; the same night, same phone). A form of three pages
+with nine fields, and "two sums in Calculator, then a search in Settings":
+
+| Task | Agent | Calls | Seconds on the phone |
+|---|---|---|---|
+| Form | Claude Code | 14 → 4 or 5 | 42 → 19–20 |
+| Form | Codex | 14 → 5 | 54 → 33 |
+| Form | Antigravity | 14 → 4 | 62 → 38 |
+| Sums and search | Claude Code | 6 or 7 → 6 | 49–55 → 30–32 |
+
+Claude Code ran each task two or three times, the others once. Every form came out right. The new gestures (double tap, long press at a point, zoom, one finger
+held while others tap), close-ups and links were tried there as well. Android refuses a gesture in which a new finger comes down at the
+very moment a held one goes on to its next part, hence `Finger.cuts`.
+
+**Not tried yet:** Pi with the tools, pausing, a real game, and `gesture` and links on a session's own (virtual) display.
 
 ## Security
 
@@ -300,7 +345,7 @@ Each ends with something usable, and the next starts only when it works on the R
 | **1. One terminal** (done) | `:terminal`, `:workspace`, `wei`, the tab; a shell and agy | Close the app during a task, reopen, and it is all there. All existing tests pass |
 | **2. Many agents** (done) | Tabs, panes, states, Needs you, notifications; Claude Code, Codex and Pi installed from the app | Two Claude Codes and an agy at once, and the right one says it needs you |
 | **3. Working together** (done) | The queue, `ask`, `spawn`, limits, the skill | One agent has another review its work and acts on the answer, with no help |
-| **4. The phone** (done) | Agents ask WeiAssist's assistant | Claude Code builds an app, has it opened and tested |
+| **4. The phone** (done; direct use built, not tried on a phone) | Agents use its apps | Claude Code builds an app, has it opened and tested |
 | **5. Everywhere** | Resume (done), `/agents` in Telegram (built), then "needs you" there, the supervisor, other machines | |
 
 Tests: `wei` in Go against a fake agent that sends the status protocol; the state and layout rules as plain JVM tests;

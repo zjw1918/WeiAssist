@@ -12,18 +12,19 @@
 			"name": "native_open_app",
 			"set": "phone",
 			"label": "Open app",
-			"description": "Open an installed app by its name or package name, e.g. \"Gmail\" or \"com.google.android.gm\".",
+			"description": "Open an installed app by its name or package name, e.g. \"Gmail\" or \"com.google.android.gm\". Or open a link with url (https:, geo: for a map, market:, mailto:, tel:, smsto:), which is quicker than typing it into a browser; app then says with which app, if not the usual one.",
 			"parameters": {
 				"type": "object",
 				"properties": {
 					"app": {
 						"type": "string",
 						"description": "App name or package name"
+					},
+					"url": {
+						"type": "string",
+						"description": "A whole link"
 					}
 				},
-				"required": [
-					"app"
-				],
 				"additionalProperties": false
 			}
 		},
@@ -31,10 +32,14 @@
 			"name": "native_read_screen",
 			"set": "phone",
 			"label": "Read screen",
-			"description": "Read what is on the screen now: one line per element, `[id] Class \"text\" (description) flags @x,y` (@x,y is the element's centre). Ids are valid until the next screen you get. Every action already returns the screen it leaves, so you rarely need this.",
+			"description": "Read what is on the screen now: one line per element, `[id] Class \"text\" (description) flags @x,y` (@x,y is the element's centre). Ids are valid until the next screen you get. Every action already returns the screen it leaves, so you rarely need this. Long texts are cut there: with id, you get all the words of that element instead.",
 			"parameters": {
 				"type": "object",
-				"properties": {},
+				"properties": {
+					"id": {
+						"type": "integer"
+					}
+				},
 				"additionalProperties": false
 			}
 		},
@@ -60,7 +65,7 @@
 			"name": "native_tap_at",
 			"set": "phone",
 			"label": "Tap at",
-			"description": "Tap a screen point (pixels, as in native_read_screen's @x,y or a screenshot scaled to the screen size). Use when native_read_screen has no element for what you need.",
+			"description": "Tap a screen point (pixels, as in native_read_screen's @x,y or a screenshot scaled to the screen size). Use when native_read_screen has no element for what you need. times: 2 is a double tap.",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -68,6 +73,9 @@
 						"type": "integer"
 					},
 					"y": {
+						"type": "integer"
+					},
+					"times": {
 						"type": "integer"
 					}
 				},
@@ -115,20 +123,155 @@
 			}
 		},
 		{
+			"name": "native_gesture",
+			"set": "phone",
+			"label": "Gesture",
+			"description": "Move several fingers at once, or one along a path. Each finger comes down at its first point after start_ms (default 0), goes through its other points in duration_ms (default 300), stays for hold_ms (default 0), and lifts. Screen pixels, as for native_tap_at; up to 5 fingers. To zoom in, two fingers start close together and move apart, to zoom out the other way round: {fingers: [{points: [{x: 500, y: 900}, {x: 200, y: 600}]}, {points: [{x: 580, y: 980}, {x: 880, y: 1280}]}]}. To steer while you tap: one finger holds the joystick, another taps later.",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"fingers": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"points": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"x": {
+												"type": "integer"
+											},
+											"y": {
+												"type": "integer"
+											}
+										},
+										"required": [
+											"x",
+											"y"
+										],
+										"additionalProperties": false
+									}
+								},
+								"start_ms": {
+									"type": "integer"
+								},
+								"duration_ms": {
+									"type": "integer"
+								},
+								"hold_ms": {
+									"type": "integer"
+								}
+							},
+							"required": [
+								"points"
+							],
+							"additionalProperties": false
+						}
+					}
+				},
+				"required": [
+					"fingers"
+				],
+				"additionalProperties": false
+			}
+		},
+		{
+			"name": "native_steps",
+			"set": "phone",
+			"label": "Several steps",
+			"description": "Do several things in one call, in order: fill in a form, press a row of buttons, search, or play a whole turn of a game. Each call costs you seconds, so use this whenever you know the next steps. It stops at the first step that can't be done and says why; you get the screen it leaves. Each step is one of:\n- {id} or {tap: \"Next\"}: tap an element, by its id on the screen you have, or by its exact words, also on a screen that only comes up during the call. With hold_ms: a long press.\n- {id, type: \"Ann\"} or {into: \"Name\", type: \"Ann\"}: replace a field's text; submit: true then presses Enter. With type alone it goes to the field that has the cursor.\n- {x, y}: tap a point (screen pixels, as for native_tap_at); with to_x and to_y a drag; with hold_ms the finger stays that long.\n- {key: \"back\"}, {swipe: \"up\"}: as native_press_key and native_swipe.\n- {expect: \"Order summary\"}: go on only once these words are on the screen (waits up to 8 s). Put one where a new screen has to come.\nBy points you act blind: think what each step moves (when a card is played, the others close up), do first what moves nothing, and end the call where you need to see the result (a card drawn, a choice that opens). At most 20 steps. A button like Send, Pay or Delete is not pressed here: tap it by itself.",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"steps": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"id": {
+									"type": "integer"
+								},
+								"tap": {
+									"type": "string"
+								},
+								"into": {
+									"type": "string"
+								},
+								"type": {
+									"type": "string"
+								},
+								"submit": {
+									"type": "boolean"
+								},
+								"x": {
+									"type": "integer"
+								},
+								"y": {
+									"type": "integer"
+								},
+								"to_x": {
+									"type": "integer"
+								},
+								"to_y": {
+									"type": "integer"
+								},
+								"hold_ms": {
+									"type": "integer"
+								},
+								"key": {
+									"enum": [
+										"back",
+										"home",
+										"recents",
+										"notifications",
+										"enter"
+									]
+								},
+								"swipe": {
+									"enum": [
+										"up",
+										"down",
+										"left",
+										"right"
+									]
+								},
+								"expect": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": false
+						}
+					}
+				},
+				"required": [
+					"steps"
+				],
+				"additionalProperties": false
+			}
+		},
+		{
 			"name": "native_long_press",
 			"set": "phone",
 			"label": "Long press",
-			"description": "Long-press the element with this id (e.g. to open a context menu).",
+			"description": "Long-press an element (its id), or the point x, y of the screen, e.g. to open a context menu. hold_ms is 700 unless you give it.",
 			"parameters": {
 				"type": "object",
 				"properties": {
 					"id": {
 						"type": "integer"
+					},
+					"x": {
+						"type": "integer"
+					},
+					"y": {
+						"type": "integer"
+					},
+					"hold_ms": {
+						"type": "integer"
 					}
 				},
-				"required": [
-					"id"
-				],
 				"additionalProperties": false
 			}
 		},
@@ -162,10 +305,23 @@
 			"name": "native_screenshot",
 			"set": "phone",
 			"label": "Screenshot",
-			"description": "See the screen as an image (scaled down; multiply coordinates by the factor given). Use it when native_read_screen misses things: images, prices drawn as pictures, videos, custom-drawn lists. Prefer native_read_screen for text and ids.",
+			"description": "See the screen as an image (scaled down; multiply coordinates by the factor given). Use it when native_read_screen misses things: images, prices drawn as pictures, videos, custom-drawn lists. Prefer native_read_screen for text and ids. With x1, y1, x2, y2 (two corners, in screen pixels) you get a close-up of that part, for small print.",
 			"parameters": {
 				"type": "object",
-				"properties": {},
+				"properties": {
+					"x1": {
+						"type": "integer"
+					},
+					"y1": {
+						"type": "integer"
+					},
+					"x2": {
+						"type": "integer"
+					},
+					"y2": {
+						"type": "integer"
+					}
+				},
 				"additionalProperties": false
 			}
 		},
@@ -222,7 +378,7 @@
 			"name": "native_press_key",
 			"set": "phone",
 			"label": "Press key",
-			"description": "Press a key: back, home, recents, or enter (submits the focused text field, like the keyboard's Enter / Go / Search key).",
+			"description": "Press a key: back, home, recents, notifications (opens the notification shade), or enter (submits the focused text field, like the keyboard's Enter / Go / Search key).",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -231,6 +387,7 @@
 							"back",
 							"home",
 							"recents",
+							"notifications",
 							"enter"
 						]
 					}
@@ -245,11 +402,17 @@
 			"name": "native_wait",
 			"set": "phone",
 			"label": "Wait",
-			"description": "Wait (milliseconds, max 5000) when something is still loading. Actions already wait for the screen to settle.",
+			"description": "Wait (milliseconds, max 5000) when something is still loading. Actions already wait for the screen to settle. With x and y (screen pixels, as for native_tap_at): wait until that place looks different than in the last picture you got, at most ms (max 60000), e.g. for the other player's turn to end, at the End turn button. It returns as soon as it changes, so give it long enough.",
 			"parameters": {
 				"type": "object",
 				"properties": {
 					"ms": {
+						"type": "integer"
+					},
+					"x": {
+						"type": "integer"
+					},
+					"y": {
 						"type": "integer"
 					}
 				},

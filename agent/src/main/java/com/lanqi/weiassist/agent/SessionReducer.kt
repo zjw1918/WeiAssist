@@ -281,15 +281,31 @@ object SessionReducer {
 
     /** A short, readable account of a tool call for the step card (typed text is shown, it's the user's task). */
     fun stepDetail(tool: String, a: JSONObject?): String = when (tool) {
-        "open_app" -> a?.optString("app").orEmpty()
-        "tap", "long_press" -> "[${a?.optInt("id")}]"
-        "tap_at" -> "${a?.optInt("x")},${a?.optInt("y")}"
+        "open_app" -> a?.optString("url").orEmpty().ifEmpty { a?.optString("app").orEmpty() }
+        "tap", "long_press" -> if (a?.has("x") == true) "${a.optInt("x")},${a.optInt("y")}" else "[${a?.optInt("id")}]"
+        "tap_at" -> "${a?.optInt("x")},${a?.optInt("y")}" + (a?.optInt("times", 1)?.takeIf { it > 1 }?.let { " ×$it" } ?: "")
+        "gesture" -> a?.optJSONArray("fingers")?.let { l -> (0 until l.length()).mapNotNull { l.optJSONObject(it)?.optJSONArray("points") } }.orEmpty().joinToString(" · ") { p ->
+            listOfNotNull(p.optJSONObject(0), p.optJSONObject(p.length() - 1).takeIf { p.length() > 1 }).joinToString(" → ") { "${it.optInt("x")},${it.optInt("y")}" }
+        }
+        "read_screen" -> if (a?.has("id") == true) "[${a.optInt("id")}]" else ""
+        "screenshot" -> if (a?.has("x1") == true) "${a.optInt("x1")},${a.optInt("y1")} – ${a.optInt("x2")},${a.optInt("y2")}" else ""
         "drag" -> "${a?.optInt("x1")},${a?.optInt("y1")} → ${a?.optInt("x2")},${a?.optInt("y2")}" + (a?.optLong("hold_ms", 0)?.takeIf { it > 0 }?.let { " · ${it} ms" } ?: "")
         "type_text" -> "“${a?.optString("text").orEmpty().take(40)}”"
         "swipe" -> a?.optString("direction").orEmpty()
         "scroll" -> a?.optString("direction").orEmpty()
         "press_key" -> a?.optString("key").orEmpty()
-        "wait" -> "${a?.optInt("ms")} ms"
+        "wait" -> "${a?.optInt("ms")} ms" + if (a?.has("x") == true) " · ${a.optInt("x")},${a.optInt("y")}" else ""
+        "steps" -> a?.optJSONArray("steps")?.let { l -> (0 until l.length()).mapNotNull(l::optJSONObject) }.orEmpty().joinToString(" · ") { s ->
+            val at = listOf("tap", "into").firstOrNull(s::has)?.let { "“${s.optString(it)}”" } ?: if (s.has("id")) "[${s.optInt("id")}]" else ""
+            when {
+                s.has("type") -> "$at “${s.optString("type").take(40)}”".trim()
+                s.has("expect") -> "“${s.optString("expect").take(40)}” ?"
+                s.has("key") -> s.optString("key")
+                s.has("swipe") -> s.optString("swipe")
+                at.isNotEmpty() -> at
+                else -> "${s.optInt("x")},${s.optInt("y")}" + if (s.has("to_x")) " → ${s.optInt("to_x")},${s.optInt("to_y")}" else ""
+            }
+        }
         // The command, whole enough for the details sheet to show it (the step line shows its first line).
         "bash" -> a?.optString("command").orEmpty().trim().take(600)
         "note" -> a?.optString("text").orEmpty().lineSequence().first().take(40)

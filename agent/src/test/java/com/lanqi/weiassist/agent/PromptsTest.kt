@@ -18,7 +18,7 @@ class PromptsTest {
 
     @Test fun `Pi's prompts are what pi-host composed before, for every kind of session`() {
         // prompts-pi-before.json: the prompts pi-host's own code composed, generated from it before the move. The web
-        // file and question guides came later: they go with native_web_fetch, native_read and native_ask_user_question, so without those the
+        // file, question and games guides came later: they go with native_web_fetch, native_read, native_ask_user_question and native_steps, so without those the
         // prompt is still the old one,
         // but for the native_ names and the Termux guide sending plain reads to native_web_fetch.
         val before = JSONArray(checkNotNull(javaClass.getResourceAsStream("/prompts-pi-before.json")).use { String(it.readBytes()) })
@@ -26,7 +26,7 @@ class PromptsTest {
         for (i in 0 until before.length()) {
             val c = before.getJSONObject(i)
             val s = session(c.getString("kind"), c.getBoolean("bash"), c.optString("channel").takeIf { it.isNotEmpty() && it != "null" })
-            assertEquals(c.toString(), c.getString("prompt"), composePrompt(Prompts.forSession(s, "小维助手"), all(s) - "native_web_fetch" - "native_read" - "native_ask_user_question"))
+            assertEquals(c.toString(), c.getString("prompt"), composePrompt(Prompts.forSession(s, "小维助手"), all(s) - "native_web_fetch" - "native_read" - "native_ask_user_question" - "native_steps"))
         }
     }
 
@@ -49,6 +49,13 @@ class PromptsTest {
         assertTrue(ownBash.startsWith("You are an assistant that operates the user's Android phone for them, working in the WeiAssist app."))
         assertTrue(ownBash.contains("from Telegram"))
         assertTrue(ownBash.contains("use native_send_file"))
+    }
+
+    @Test fun `only phone sessions learn to play games`() {
+        val phone = session("phone", false, null)
+        val chat = session("chat", true, null)
+        assertTrue("Decide on the whole turn" in composePrompt(Prompts.forSession(phone, "Ada"), all(phone)))
+        assertFalse("Decide on the whole turn" in composePrompt(Prompts.forSession(chat, "Ada"), all(chat)))
     }
 
     @Test fun `names are filled in`() {

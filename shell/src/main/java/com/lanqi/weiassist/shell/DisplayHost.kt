@@ -274,6 +274,60 @@ internal class DisplayHost(
         return touch(display, MotionEvent.ACTION_UP, down, x2, y2)
     }
 
+    /** Several fingers at once, each on its own time; [data] as IShellService.gesture says. */
+    fun gesture(display: Int, data: FloatArray): Boolean {
+        class Finger(val id: Int, val start: Float, val move: Float, hold: Float, val xs: List<Float>, val ys: List<Float>) {
+            val end = start + move + hold
+            private val lengths = xs.indices.drop(1).map { kotlin.math.hypot(xs[it] - xs[it - 1], ys[it] - ys[it - 1]) }
+            fun at(ms: Float): MotionEvent.PointerCoords {
+                var left = lengths.sum() * ((ms - start) / move).coerceIn(0f, 1f)
+                var i = 0
+                while (i < lengths.size && left > lengths[i]) left -= lengths[i++]
+                val t = if (i < lengths.size && lengths[i] > 0) left / lengths[i] else 0f
+                val n = minOf(i + 1, xs.lastIndex)
+                return MotionEvent.PointerCoords().apply { x = xs[i] + (xs[n] - xs[i]) * t; y = ys[i] + (ys[n] - ys[i]) * t; pressure = 1f; size = 1f }
+            }
+        }
+        val fingers = mutableListOf<Finger>()
+        var at = 0
+        while (at + 4 <= data.size) {
+            val n = data[at + 3].toInt()
+            if (n < 1 || at + 4 + 2 * n > data.size) return false
+            val p = data.slice(at + 4 until at + 4 + 2 * n)
+            fingers += Finger(fingers.size, data[at], data[at + 1].coerceAtLeast(1f), data[at + 2], p.filterIndexed { i, _ -> i % 2 == 0 }, p.filterIndexed { i, _ -> i % 2 == 1 })
+            at += 4 + 2 * n
+        }
+        if (fingers.isEmpty() || fingers.size > MAX_FINGERS || fingers.maxOf { it.end } > 3 * MAX_GESTURE_MS) return false
+        var downTime = 0L
+        val down = mutableListOf<Finger>()
+        fun send(action: Int, ms: Float): Boolean {
+            val props = down.map { f -> MotionEvent.PointerProperties().apply { id = f.id; toolType = MotionEvent.TOOL_TYPE_FINGER } }.toTypedArray()
+            val e = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, down.size, props, down.map { it.at(ms) }.toTypedArray(),
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            return try { inject(e, display) } finally { e.recycle() }
+        }
+        fun index(f: Finger) = down.indexOf(f) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        val began = SystemClock.uptimeMillis()
+        val coming = fingers.sortedBy { it.start }.toMutableList()
+        var ok = true
+        while (coming.isNotEmpty() || down.isNotEmpty()) {
+            val ms = (SystemClock.uptimeMillis() - began).toFloat()
+            for (f in down.filter { it.end <= ms }) {
+                ok = send(if (down.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP or index(f), ms) && ok
+                down -= f
+            }
+            while (coming.isNotEmpty() && coming[0].start <= ms) {
+                val f = coming.removeAt(0)
+                if (down.isEmpty()) downTime = SystemClock.uptimeMillis()
+                down += f
+                ok = send(if (down.size == 1) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_POINTER_DOWN or index(f), ms) && ok
+            }
+            if (down.isNotEmpty()) send(MotionEvent.ACTION_MOVE, ms)
+            SystemClock.sleep(12)
+        }
+        return ok
+    }
+
     fun key(display: Int, keyCode: Int): Boolean {
         val now = SystemClock.uptimeMillis()
         val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD)
@@ -284,6 +338,7 @@ internal class DisplayHost(
     companion object {
         /** The longest move or hold of one gesture (the phone tools allow 10 s). */
         private const val MAX_GESTURE_MS = 10_000L
+        private const val MAX_FINGERS = 5
 
         /** The system context as the shell package (as scrcpy does). Must run on a Looper thread. */
         fun shellContext(): Context {

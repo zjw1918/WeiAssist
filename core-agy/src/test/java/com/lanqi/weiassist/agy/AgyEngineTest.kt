@@ -95,13 +95,14 @@ class AgyEngineTest {
     private var launches = 0
     private var launchedOn: Thread? = null
     private var appCallMs = 5_000L
+    private var picture: (String) -> AgyPicture.Parts? = { null }
     private val events = LinkedBlockingQueue<JSONObject>()
     private var collecting: Job? = null
     private val host = ToolHost()
     private val engine by lazy {
         AgyEngine(
             launch = { port, secret -> launches++; launchedOn = Thread.currentThread(); agy = make(port, secret); null }, workspace = { "/home/sessions/$it" },
-            choice = { choice }, onSignedIn = { signedIn += it }, connectTimeoutMs = 5_000, appCallMs = appCallMs,
+            choice = { choice }, onSignedIn = { signedIn += it }, connectTimeoutMs = 5_000, appCallMs = appCallMs, picture = { picture(it) },
         ).also { e ->
             e.bind(host)
             collecting = CoroutineScope(Dispatchers.Unconfined).launch { e.events.collect { events.add(it) } }
@@ -253,6 +254,19 @@ class AgyEngineTest {
         assertEquals("tapped", text(r))
         assertEquals("image/jpeg", r!!.getJSONObject("result").getJSONArray("content").getJSONObject(1).getString("mimeType"))
         assertEquals(listOf("before native_tap mcp-1", "tool native_tap mcp-1"), asked)
+    }
+
+    @Test fun `a big picture goes to agy in parts, which its model sees at once`() {
+        picture = { AgyPicture.Parts(listOf("P1==", "P2=="), "image/webp", AgyPicture.note(1600, 720)).takeIf { _ -> it == "BIG=" } }
+        host.register("before_tool") { null }
+        host.register("tool") { JSONObject("""{"text":"tapped","image":{"data":"BIG=","mimeType":"image/jpeg"}}""") }
+        runBlocking { engine.configure("s1", config()) }
+        val server = agy.next("session/new").getJSONObject("params").getJSONArray("mcpServers").getJSONObject(0)
+        val content = mcp(server, call(7, "native_tap", JSONObject().put("id", 3))).second!!.getJSONObject("result").getJSONArray("content")
+        assertEquals(3, content.length())
+        assertTrue(content.getJSONObject(0).getString("text").startsWith("tapped\n(The picture comes in 4 parts: 2 columns, 2 rows; left to right, then down. Each part shows 800x360 px of the 1600x720."))
+        assertEquals(listOf("P1==", "P2=="), (1..2).map { content.getJSONObject(it).getString("data") })
+        assertEquals("image/webp", content.getJSONObject(2).getString("mimeType"))
     }
 
     @Test fun `a blocked app tool doesn't run, and ends the turn`() {

@@ -1,11 +1,17 @@
 package com.lanqi.weiassist.workspace
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -14,6 +20,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /** Where wei's server listens on this phone, and the token it wants. */
@@ -25,7 +32,7 @@ class WeiException(message: String) : IOException(message)
 /** Requests to `wei serve` (wei/proto.go): a line of JSON each way, over loopback. */
 object Wei {
     /** The revision of wei's API this app speaks. */
-    const val REVISION = 4
+    const val REVISION = 5
     /** Whom agents ask for something in the phone's apps: [Message.to] of such a question. */
     const val PHONE = "phone"
     private const val CONNECT_MS = 2_000
@@ -78,4 +85,38 @@ object Wei {
         }
         awaitClose { s.close() }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * Do what agents ask of the phone's own [tools] (as MCP lists them), several at once, until cancelled. [call] returns
+     * MCP's tools/call result, and is cancelled when the agent gives up. Fails with an [IOException] when the connection ends.
+     */
+    suspend fun servePhone(address: WeiAddress, tools: JSONArray, call: suspend (pane: String, name: String, args: JSONObject) -> JSONObject): Unit = coroutineScope {
+        val (s, input) = withContext(Dispatchers.IO) { open(address, JSONObject().put("op", "phone-serve").put("tools", tools)) }
+        s.soTimeout = 0
+        val asked = Channel<JSONObject>(Channel.UNLIMITED)
+        thread(name = "wei-phone", isDaemon = true) {
+            try {
+                while (true) asked.trySend(answer(input))
+            } catch (e: Exception) {
+                asked.close(e as? IOException ?: IOException(e))
+            }
+        }
+        val running = ConcurrentHashMap<Int, Job>()
+        try {
+            for (m in asked) {
+                val id = m.optInt("id")
+                if (id == 0) continue // it has taken the tools
+                if (m.optBoolean("cancel")) { running.remove(id)?.cancel(); continue }
+                running[id] = launch(start = CoroutineStart.LAZY) {
+                    val r = call(m.optString("pane"), m.optString("name"), m.optJSONObject("args") ?: JSONObject())
+                    val line = (JSONObject().put("id", id).put("result", r).toString() + "\n").toByteArray()
+                    // A connection that has just ended is the reader's to report.
+                    withContext(Dispatchers.IO) { runCatching { synchronized(s) { s.getOutputStream().write(line) } } }
+                    running.remove(id)
+                }.also { it.start() }
+            }
+        } finally {
+            s.close()
+        }
+    }
 }

@@ -9,6 +9,9 @@ die() { printf '\033[1;31m%s\033[0m\n' "$*"; exit 1; }
 # How to work with the other panes. As a file, not as text: an agent tells wei how to continue its conversation
 # (OSC 7577) by its command line, and one with line breaks, or a long one, can't be told.
 guide="$WEI_HOME/guide.md"
+# The phone's own tools, for this launch only: each agent takes them as an MCP server (phone.go). WeiAssist checks every
+# call and asks the user before Send, Pay or Delete, so the agent itself needs no permission for each tap.
+phone="{\"command\":\"$WEI_HOME/bin/wei\",\"args\":[\"mcp\",\"$WEI_PANE\"],\"env\":{\"WEI_HOME\":\"$WEI_HOME\"}"
 
 # ---- in Ubuntu ----
 if [ "$WEI_INSIDE" = 1 ]; then
@@ -37,7 +40,7 @@ if [ "$WEI_INSIDE" = 1 ]; then
 		fi
 		unset OSC7577_TOKEN
 		# Talking to the other panes needs no permission each time; starting and ending them does, like everything else.
-		exec claude --append-system-prompt-file "$guide" --settings '{"permissions":{"allow":["Bash(wei ls:*)","Bash(wei ask:*)","Bash(wei send:*)","Bash(wei reply:*)","Bash(wei read:*)","Bash(wei wait:*)"]}}' "$@" ;;
+		exec claude --append-system-prompt-file "$guide" --mcp-config "{\"mcpServers\":{\"phone\":$phone}}}" --settings '{"permissions":{"allow":["mcp__phone","Bash(wei ls:*)","Bash(wei ask:*)","Bash(wei send:*)","Bash(wei reply:*)","Bash(wei read:*)","Bash(wei wait:*)"]}}' "$@" ;;
 	shell) exec bash -l ;;
 	esac
 	die "Unknown agent: $kind"
@@ -68,9 +71,12 @@ agy)
 		[ -x "$HOME/.local/bin/agy" ] || die "Antigravity's program is missing after its installation."
 	fi
 	# It reads skills from the folders it is given, for this launch only.
-	s="$WEI_HOME/skill/.agents/skills/wei"; mkdir -p "$s"
-	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one.\n---\n%s\n' "$(cat "$guide")" > "$s/SKILL.md"
-	exec "$HOME/.local/bin/agy" --add-dir "$WEI_HOME/skill" "$@" ;;
+	d="$WEI_HOME/agy/$WEI_PANE/.agents"; s="$d/skills/wei"; mkdir -p "$s"
+	# It starts the phone's tools with its first turn, which goes to the model without them; the next turn has them.
+	printf -- '---\nname: wei\ndescription: Work with the other agents in this workspace, and use this phone. Read it first whenever you are asked to message, ask, start or work with another agent, or get a message from one, and when something is to be done or looked at in an app on this phone (Chrome, a game) and you have no mcp_phone_native_ tools.\n---\n%s\n\n%s\n' "$(cat "$guide")" \
+		'Your phone tools are called mcp_phone_native_…. They are missing in the first turn after you start, and there from the next one on. So if you need them and have none, do not ask the phone assistant and do not look for another way: call schedule with DurationSeconds 8 (it must not run out before your turn ends) and the Prompt "The phone tools are here now: go on with the task", and end your turn at once with one short line. If they are still missing then, do the same once more; after that, the user has not allowed them.' > "$s/SKILL.md"
+	printf '{"mcpServers":{"phone":%s,"timeoutSeconds":3600}}}\n' "$phone" > "$d/mcp_config.json"
+	exec "$HOME/.local/bin/agy" --add-dir "${d%/.agents}" "$@" ;;
 pi)
 	if ! command -v pi > /dev/null; then
 		b="$WEI_HOME/npm/pi/bin/pi"
@@ -78,8 +84,9 @@ pi)
 		set -- "$b" "$@"
 	else set -- "$(command -v pi)" "$@"; fi
 	p="$1"; shift
+	printf 'export default (pi) => { pi.registerMcpServer?.("phone", %s,"timeout":3600,"exposure":"deferred","description":"Operate the apps of this phone: open, read the screen, tap, type, play"}); };\n' "$phone" > "$WEI_HOME/pi-phone-$WEI_PANE.js"
 	# Through node: its first line names /usr/bin/env, which Android doesn't have.
-	exec node "$(realpath "$p")" --append-system-prompt "$guide" "$@" ;;
+	exec node "$(realpath "$p")" --append-system-prompt "$guide" -e "$WEI_HOME/pi-phone-$WEI_PANE.js" "$@" ;;
 codex)
 	find_codex() { find "$WEI_HOME/npm/codex" -path '*linux-musl/bin/codex' -type f 2> /dev/null | head -1; }
 	c="$(find_codex)"
@@ -106,6 +113,8 @@ codex)
 		say "To have it ask: /permissions in Codex, or approval_policy in ~/.codex/config.toml."
 		[[ " $* " = *" resume "* ]] || sleep "${WEI_HINT_SECONDS:-3}" # Codex takes the whole screen next
 	fi
+	set -- -c "mcp_servers.phone.command=\"$WEI_HOME/bin/wei\"" -c "mcp_servers.phone.args=[\"mcp\",\"$WEI_PANE\"]" \
+		-c "mcp_servers.phone.env={WEI_HOME=\"$WEI_HOME\"}" -c 'mcp_servers.phone.tool_timeout_sec=3600' -c 'mcp_servers.phone.default_tools_approval_mode="approve"' "$@"
 	set -- -c "developer_instructions=\"$about\"" "$@"
 	export SSL_CERT_FILE="${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}"
 	# It looks names up as Linux does, through /etc/resolv.conf, which Android doesn't have; proot shows it Termux's.

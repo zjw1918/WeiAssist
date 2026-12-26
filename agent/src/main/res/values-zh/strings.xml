@@ -36,6 +36,8 @@
         <item quantity="other">工作区中有 %1$d 个智能体正在工作</item>
     </plurals>
     <string name="phone_task_title">来自 %1$s</string>
+    <string name="pane_core">工作区智能体</string>
+    <string name="pane_told">已转告 %1$s，它会在“工作区”里自己的终端中回答。</string>
     <string name="notif_pane_waits">它正在终端里等你。</string>
     <string name="notif_pane_ended">请查看它的终端。</string>
     <string name="continue_task">刚才执行这个任务时应用重启了。请重新查看屏幕，从中断的地方继续。</string>

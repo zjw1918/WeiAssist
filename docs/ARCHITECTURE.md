@@ -100,11 +100,19 @@ turns a core's features off because another core lacks them. The contract is in 
   only once `before_tool` allowed it, once. So no core, and nothing else that reaches a core's socket, can skip
   the pause gate or the user's OK.
 - **`PhoneTools`** (`:phone`): what the phone tools do and the checks before them, the same for every core. It keeps
-  each task's last screen, typed fields and step count. An action returns its result and the screen it leaves.
+  each task's last screen, typed fields and step count. An action returns its result and the screen it leaves, with a picture
+  where the screen can't be read (a game). `steps` does several things in one call (taps by id, words or
+  point, typing, keys, swipes, waiting for words to appear): each is judged when its turn comes, on a screen read again, and it stops
+  at one the user must be asked about, or whose element isn't there. `gesture` moves several fingers (`Finger`): on the phone's own
+  screen as continued strokes, on a session's display as injected events. `open_app` also opens a link, of the kinds
+  `PhonePolicy.openable` allows. `screenshot` can show a part (`Shot.Area`), and `read_screen` one element's whole text.
+  `wait` with a point ends when that place looks different (`Look`).
   `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field), refuses an
   action repeated without effect (10 times; 25 where the screen can't be read), and stops a task after 500 actions; the
   model then reports. A core only declares the tools to its model, and may prune old screens from its context
   (they follow `PhonePolicy.SCREEN_NOW`).
+- **`PanePhone`** (`:agent`): the core of the sessions in which an agent of the workspaces uses the phone. It has no model: the
+  agent's calls come over `wei` and go through the same `before_tool` and `tool` (docs/AGENT_OS.md). It can't be chosen as an engine.
 - **`CoreAccounts`:** sign-in, providers and the model catalog, for a core that keeps them (Pi). There is one
   accounts core; other cores use the model chosen there.
 - **`CoreRegistry`:** the installed cores, and the default for new sessions. Each session records its core

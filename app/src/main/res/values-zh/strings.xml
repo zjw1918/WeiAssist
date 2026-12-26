@@ -366,6 +366,8 @@
     <string name="tool_tap">点击</string>
     <string name="tool_long_press">长按</string>
     <string name="tool_drag">拖动</string>
+    <string name="tool_gesture">手势</string>
+    <string name="tool_steps">连续操作</string>
     <string name="tool_type_text">输入文字</string>
     <string name="tool_swipe">滑动</string>
     <string name="tool_scroll">滚动</string>
@@ -648,7 +650,7 @@
     <string name="ws_enable">智能体工作区</string>
     <string name="ws_enable_hint">在 Termux 中并排运行多个编程智能体和 Shell，每个都有自己的终端，并显示在单独的标签页中。</string>
     <string name="ws_phone">允许智能体使用手机</string>
-    <string name="ws_phone_hint">它们会请小维助手代为操作，在一个你可以查看和停止的手机会话中完成。发送、付款或删除前仍会先问你。</string>
+    <string name="ws_phone_hint">它们会直接打开并操作手机上的应用。你可以在会话中查看、暂停和停止；发送、付款或删除前仍会先问你。</string>
     <string name="ws_end_with_app">随小维助手一起结束</string>
     <string name="ws_end_with_app_hint">关闭时：退出小维助手后它们继续运行。</string>
     <string name="ws_trust_note">它们都以 Termux 的身份运行，因此彼此能读取对方的文件和登录信息。</string>

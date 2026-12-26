@@ -13,7 +13,7 @@ import (
 )
 
 // apiRevision goes up when a request or answer changes. The app and wei are updated separately.
-const apiRevision = 4
+const apiRevision = 5
 
 // Request is the first line of every connection, as JSON. Over TCP it carries the token.
 type Request struct {
@@ -40,6 +40,9 @@ type Request struct {
 	Message   int      `json:"message,omitempty"` // one of those
 	On        bool     `json:"on,omitempty"`      // with "awake"
 	Files     bool     `json:"files,omitempty"`   // with "workspace-close": delete its folder too
+
+	Tools json.RawMessage `json:"tools,omitempty"` // with "phone-serve": the phone's tools, as MCP lists them
+	Args  json.RawMessage `json:"args,omitempty"`  // with "phone-call": for the tool called Name
 }
 
 // Workspace is a project: a folder and the panes that work in it.
@@ -113,6 +116,8 @@ type Answer struct {
 	Messages   []Message       `json:"messages,omitempty"`
 	Phone      bool            `json:"phone,omitempty"`  // agents can ask the phone
 	Agents     map[string]bool `json:"agents,omitempty"` // the kinds there are, and whether each is installed
+	Tools      json.RawMessage `json:"tools,omitempty"`  // to "phone-tools"
+	Result     json.RawMessage `json:"result,omitempty"` // to "phone-call": MCP's tools/call result
 }
 
 // After op "attach" is answered, both sides send frames: a type byte, the length (4 bytes, big endian), the payload.

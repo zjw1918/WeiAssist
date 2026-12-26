@@ -70,6 +70,8 @@ class AgyEngine(
     private val connectTimeoutMs: Long = 30_000,
     /** How long one MCP call may take before it answers "still running": under agy's limit of 3 minutes. */
     private val appCallMs: Long = 160_000,
+    /** A tool's picture in parts agy passes on to its model, or null to send it as it is. */
+    private val picture: (base64: String) -> AgyPicture.Parts? = AgyPicture::split,
 ) : AgentCore {
     override val info = CoreInfo(ID, "Antigravity", CoreCapabilities(thinkingLevels = false, commands = true), shortName = "AGY")
 
@@ -693,8 +695,14 @@ class AgyEngine(
             }
             val r = host!!.call("tool", JSONObject().put("session", session).put("call", call).put("name", name).put("args", args)) as? JSONObject
                 ?: return toolText("No result.", isError = true)
-            return toolText(r.optString("text"), r.optBoolean("isError")).also { out ->
-                r.optJSONObject("image")?.let { out.getJSONArray("content").put(JSONObject().put("type", "image").put("data", it.optString("data")).put("mimeType", it.optString("mimeType"))) }
+            val image = r.optJSONObject("image") ?: return toolText(r.optString("text"), r.optBoolean("isError"))
+            // (Off the caller's thread: a dozen small encodings.)
+            val split = withContext(Dispatchers.Default) { runCatching { picture(image.optString("data")) }.onFailure { log("picture: $it") }.getOrNull() }
+            val text = r.optString("text") + (split?.let { "\n${it.note}" } ?: "")
+            return toolText(text, r.optBoolean("isError")).also { out ->
+                for (data in split?.parts ?: listOf(image.optString("data"))) {
+                    out.getJSONArray("content").put(JSONObject().put("type", "image").put("data", data).put("mimeType", split?.type ?: image.optString("mimeType")))
+                }
             }
         } finally {
             s.appCalls -= call

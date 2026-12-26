@@ -21,7 +21,7 @@ class ToolRouterTest {
 
     @Test fun `the catalog loads, with unique names and object schemas`() {
         val all = ToolCatalog.entries
-        assertEquals(34, all.size)
+        assertEquals(36, all.size)
         all.forEach { e ->
             assertEquals(e.spec.name, "object", JSONObject(e.spec.parameters).getString("type"))
             assertTrue(e.spec.name, e.spec.description.isNotBlank())
@@ -117,14 +117,19 @@ class ToolRouterTest {
         f.phoneAnswer = com.lanqi.weiassist.phone.Shot("/9j/AAAA", 1080, 2400, 720, 1600).pack()
         val shot = f.router.call("s", "c3", "native_screenshot", JSONObject())
         assertEquals("/9j/AAAA", shot.image)
-        assertEquals("Screenshot scaled to 720x1600 px; the screen is 1080x2400. For native_tap_at and native_drag, multiply x and y by 1.5.", shot.text)
+        assertEquals("Screenshot scaled to 720x1600 px; the screen is 1080x2400. For native_tap_at, native_drag and native_steps, multiply x and y by 1.5.", shot.text)
         // A 720 px virtual display isn't scaled: its pixels are tap_at's (a fixed factor sent taps off this screen).
         f.phoneAnswer = com.lanqi.weiassist.phone.Shot("/9j/BBBB", 720, 1600, 720, 1600).pack()
-        assertEquals("Screenshot of the whole screen, 720x1600 px: native_tap_at and native_drag take these pixels as they are.", f.router.call("s", "c5", "native_screenshot", JSONObject()).text)
+        assertEquals("Screenshot of the whole screen, 720x1600 px: native_tap_at, native_drag and native_steps take these pixels as they are.", f.router.call("s", "c5", "native_screenshot", JSONObject()).text)
         // A message instead of a picture stays text: as an image the provider would reject the request.
         f.phoneAnswer = "no app open yet"
         assertNull(f.router.call("s", "c4", "native_screenshot", JSONObject()).image)
-        val json = ToolRouter.screenshot(com.lanqi.weiassist.phone.Shot("/9j/x", 1440, 3200, 720, 1600).pack()).toJson()
+        // An action on a screen that can't be read brings its picture along.
+        f.phoneAnswer = "tapped\n" + com.lanqi.weiassist.phone.Shot("/9j/CCCC", 720, 1600, 720, 1600).pack()
+        val both = f.router.call("s", "c6", "native_steps", JSONObject())
+        assertEquals("/9j/CCCC", both.image)
+        assertTrue(both.text, both.text.startsWith("tapped\n\nScreenshot of the whole screen"))
+        val json = ToolRouter.seen(com.lanqi.weiassist.phone.Shot("/9j/x", 1440, 3200, 720, 1600).pack()).toJson()
         assertEquals("image/jpeg", json.getJSONObject("image").getString("mimeType"))
         assertFalse(json.has("isError"))
     }

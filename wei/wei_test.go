@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -744,6 +745,131 @@ func TestAskingThePhone(t *testing.T) {
 	f.shows(alice, "got: [answer from the phone's assistant] done late")
 	_ = c.Close()
 	f.until("the phone is gone", func() bool { a, _ := call(Request{Op: "ls"}); return !a.Phone })
+}
+
+// phoneApp connects as WeiAssist does to do what agents do on the phone.
+func (f *fixture) phoneApp(tools string) (net.Conn, *json.Decoder) {
+	f.t.Helper()
+	b, _ := os.ReadFile(filepath.Join(home(), "state.json"))
+	var st saved
+	_ = json.Unmarshal(b, &st)
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", st.Port))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { c.Close() })
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	_ = send(c, Request{Op: "phone-serve", Token: st.Token, Tools: json.RawMessage(tools)})
+	d := json.NewDecoder(c)
+	var a Answer
+	if err := d.Decode(&a); err != nil || a.Error != "" {
+		f.t.Fatal(err, a.Error)
+	}
+	return c, d
+}
+
+func TestAgentsUseThePhoneThemselves(t *testing.T) {
+	f := begin(t)
+	alice := f.agent("alice")
+	in, agent := io.Pipe()
+	out, server := io.Pipe()
+	ended := make(chan error, 1)
+	go func() { ended <- mcp(alice, in, server); _ = server.Close() }()
+	said := json.NewDecoder(out)
+	type reply struct {
+		ID     int    `json:"id"`
+		Method string `json:"method"`
+		Result struct {
+			Tools        []struct{ Name string } `json:"tools"`
+			Instructions string                  `json:"instructions"`
+			IsError      bool                    `json:"isError"`
+			Content      []struct{ Text string } `json:"content"`
+		} `json:"result"`
+		Error *struct{ Code int } `json:"error"`
+	}
+	next := func() (r reply) {
+		t.Helper()
+		if err := said.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	say := func(m string) { fmt.Fprintln(agent, m) }
+	say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	if r := next(); r.ID != 1 || !strings.Contains(r.Result.Instructions, "native_steps") {
+		t.Errorf("%+v", r)
+	}
+	say(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	// Not allowed yet: no tools, and a call says how it can be. Once it is, the agent is told to look again.
+	say(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if r := next(); r.ID != 2 || len(r.Result.Tools) != 0 {
+		t.Errorf("%+v", r)
+	}
+	tap := func(id int) {
+		say(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"native_tap","arguments":{"id":7}}}`, id))
+	}
+	tap(3)
+	if r := next(); !r.Result.IsError || !strings.Contains(r.Result.Content[0].Text, "Let agents use the phone") {
+		t.Errorf("%+v", r)
+	}
+	c, app := f.phoneApp(`[{"name":"native_tap"}]`)
+	if r := next(); r.Method != "notifications/tools/list_changed" {
+		t.Errorf("%+v", r)
+	}
+	say(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
+	if r := next(); len(r.Result.Tools) != 1 || r.Result.Tools[0].Name != "native_tap" {
+		t.Errorf("%+v", r)
+	}
+	heard := func() (m phoneCall) {
+		t.Helper()
+		if err := app.Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	// Two at once, answered the other way round, one with a picture's worth of text.
+	tap(5)
+	five := heard()
+	tap(6)
+	six := heard()
+	if five.Pane != alice || five.Name != "native_tap" || string(five.Args) != `{"id":7}` {
+		t.Errorf("%+v", five)
+	}
+	big := strings.Repeat("x", 600<<10)
+	fmt.Fprintf(c, `{"id":%d,"result":{"content":[{"text":"%s"}]}}`+"\n", six.ID, big)
+	if r := next(); r.ID != 6 || r.Result.Content[0].Text != big {
+		t.Error(r.ID, r.Error)
+	}
+	fmt.Fprintf(c, `{"id":%d,"result":{"content":[{"text":"tapped"}]}}`+"\n", five.ID)
+	if r := next(); r.ID != 5 || r.Result.Content[0].Text != "tapped" {
+		t.Errorf("%+v", r)
+	}
+	// The agent gives up on one: the app hears it.
+	tap(7)
+	seven := heard()
+	say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
+	if m := heard(); m.ID != seven.ID || !m.Cancel {
+		t.Errorf("%+v", m)
+	}
+	if r := next(); r.ID != 7 || !r.Result.IsError {
+		t.Errorf("%+v", r)
+	}
+	// The app goes in the middle of one: whether it was done is not known, and it isn't done again.
+	tap(8)
+	heard()
+	_ = c.Close()
+	if r := next(); r.ID != 8 || !strings.Contains(r.Result.Content[0].Text, "not known") {
+		t.Errorf("%+v", r)
+	}
+	// Only a pane's agent can.
+	f.phoneApp(`[{"name":"native_tap"}]`)
+	if _, err := call(Request{Op: "phone-call", From: "nobody", Name: "native_tap"}); err == nil {
+		t.Error("a stranger used the phone")
+	}
+	_ = agent.Close()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
 }
 
 func TestWaitingForEachOtherIsRefused(t *testing.T) {

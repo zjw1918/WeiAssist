@@ -88,15 +88,23 @@ class AgentAccessibilityService : AccessibilityService() {
     /**
      * After an action settled: while a large WebView on [display] is still empty (an email body, a web
      * page loading after the native screen went quiet), wait for its content, at most [maxMs].
+     * [byPlace]: the action went to a place on the screen. A page that draws itself (a game) is played so, and never
+     * has any content to wait for: once that has been waited for in vain, it isn't again.
      */
-    suspend fun awaitContent(display: Int = 0, maxMs: Long = 3_000) {
+    suspend fun awaitContent(display: Int = 0, maxMs: Long = 3_000, byPlace: Boolean = false) {
         val start = android.os.SystemClock.uptimeMillis()
-        if (!hasEmptyWebView(display)) return
+        if (!hasEmptyWebView(display)) { drawnPage.remove(display); return }
+        val window = rootOf(display)?.windowId ?: return
+        if (byPlace && drawnPage[display] == window) return
         while (android.os.SystemClock.uptimeMillis() - start < maxMs) {
             delay(150)
-            if (!hasEmptyWebView(display)) { awaitIdle(display, quietMs = 300, maxMs = 1_500); return }
+            if (!hasEmptyWebView(display)) { drawnPage.remove(display); awaitIdle(display, quietMs = 300, maxMs = 1_500); return }
         }
+        drawnPage[display] = window
     }
+
+    /** Per display: the window whose web page stayed empty for as long as [awaitContent] waits. */
+    private val drawnPage = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
     private fun hasEmptyWebView(display: Int): Boolean {
         val root = rootOf(display) ?: return false
@@ -104,11 +112,8 @@ class AgentAccessibilityService : AccessibilityService() {
         val r = Rect()
         fun find(n: AccessibilityNodeInfo, depth: Int): Boolean {
             if (depth > 40 || !n.isVisibleToUser) return false
-            if (n.className?.endsWith("WebView") == true) {
-                n.getBoundsInScreen(r)
-                // A big one only: a small empty web view (an ad slot) may stay empty.
-                return n.childCount == 0 && r.width().toLong() * r.height() * 6 >= screen
-            }
+            // A big one only: a small empty web view (an ad slot) may stay empty.
+            if (n.className?.endsWith("WebView") == true) { n.getBoundsInScreen(r); return n.childCount == 0 && r.width().toLong() * r.height() * 6 >= screen }
             return (0 until n.childCount).any { i -> n.getChild(i)?.let { find(it, depth + 1) } == true }
         }
         return find(root, 0)
@@ -133,6 +138,10 @@ class AgentAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     fun ownAppInFront() = rootInActiveWindow?.packageName == packageName
+
+    /** The notification shade or another panel of the system's is open (the lock screen is the system's too, but no panel). */
+    fun panelInFront() = rootInActiveWindow?.packageName == "com.android.systemui" &&
+        getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true
 
     private fun isMain(display: Int) = display == 0
 
@@ -187,6 +196,7 @@ class AgentAccessibilityService : AccessibilityService() {
             for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1, if (useful) label else parentLabel) }
         }
         walk(root, 0, "")
+        if (hasEmptyWebView(display)) out.append(PhonePolicy.DRAWN_PAGE).append('\n')
         if (omitted > 0) out.append("(… more elements not listed; native_scroll or use native_screenshot)\n")
         return out.toString()
     }
@@ -310,27 +320,58 @@ class AgentAccessibilityService : AccessibilityService() {
         "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
         "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
         "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
         else -> false
     }.let { if (it) "pressed $key" else "could not press $key" }
 
     private suspend fun gesture(path: Path, durationMs: Long): Boolean = stroke(GestureDescription.StrokeDescription(path, 0, durationMs))
 
-    private suspend fun stroke(s: GestureDescription.StrokeDescription): Boolean {
+    private suspend fun stroke(vararg s: GestureDescription.StrokeDescription): Boolean {
         val done = CompletableDeferred<Boolean>()
-        val sent = dispatchGesture(GestureDescription.Builder().addStroke(s).build(),
+        val sent = dispatchGesture(GestureDescription.Builder().apply { s.forEach(::addStroke) }.build(),
             object : GestureResultCallback() {
                 override fun onCompleted(g: GestureDescription?) { done.complete(true) }
                 override fun onCancelled(g: GestureDescription?) { done.complete(false) }
             }, null)
-        return sent && kotlinx.coroutines.withTimeoutOrNull(s.duration + 3_000) { done.await() } == true
+        return sent && kotlinx.coroutines.withTimeoutOrNull(s.maxOf { it.startTime + it.duration } + 3_000) { done.await() } == true
     }
 
     private fun checkNotOwnApp() = check(rootInActiveWindow?.packageName != packageName) { OWN_APP }
 
-    /** Tap a screen point, like a finger (for things read_screen can't name; see screenshot). */
-    suspend fun tapAt(x: Int, y: Int): String {
+    /** Tap a screen point, like a finger (for things read_screen can't name; see screenshot), [times] in quick succession (2: a double tap). */
+    suspend fun tapAt(x: Int, y: Int, times: Int = 1): String {
         checkNotOwnApp()
-        return if (gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, 60)) "tapped at $x,$y" else "tap at $x,$y failed"
+        val point = path(listOf(x.toFloat() to y.toFloat()))
+        val taps = Array(times) { GestureDescription.StrokeDescription(point, it * (TAP_MS + TAP_GAP_MS), TAP_MS) }
+        return if (stroke(*taps)) PhoneActions.tapped(x, y, times) else "tap at $x,$y failed"
+    }
+
+    private fun path(points: List<Pair<Float, Float>>) =
+        Path().apply { points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x, y) else lineTo(x, y) } }
+
+    /**
+     * Several fingers at once, see [Finger]. A stroke has one speed, so where a finger stops and stays, the gesture is cut
+     * in parts; those still down go on with their strokes and are never lifted between. Android (12, ColorOS) refuses a
+     * part in which a new finger comes down at the very moment the others go on: it comes a little later then.
+     */
+    suspend fun gesture(fingers: List<Finger>): String {
+        checkNotOwnApp()
+        val strokes = HashMap<Finger, GestureDescription.StrokeDescription>()
+        for ((from, to) in Finger.cuts(fingers).zipWithNext()) {
+            val down = fingers.filter { it.startMs < to && it.endMs > from }
+            if (down.isEmpty()) { delay(to - from); continue }
+            val others = down.any(strokes::containsKey)
+            for (f in down) {
+                val (start, end) = maxOf(f.startMs, from) to minOf(f.endMs, to)
+                val way = path(f.between(start, end))
+                val goesOn = f.endMs > to
+                val late = if (others && start == from && f !in strokes) LATE_MS else 0
+                strokes[f] = strokes[f]?.continueStroke(way, 0, end - start, goesOn)
+                    ?: GestureDescription.StrokeDescription(way, start - from + late, end - start - late, goesOn)
+            }
+            if (!stroke(*down.map(strokes::getValue).toTypedArray())) return "gesture failed"
+        }
+        return PhoneActions.gestured(fingers)
     }
 
     /**
@@ -345,9 +386,31 @@ class AgentAccessibilityService : AccessibilityService() {
         return if (ok) PhoneActions.dragged(x1, y1, x2, y2, holdMs) else "drag failed"
     }
 
-    suspend fun longPress(id: Int): String {
+    suspend fun longPress(id: Int, ms: Long): String {
         val r = Rect().also(node(id)::getBoundsInScreen)
-        return if (gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 700)) "long-pressed [$id]" else "long press failed"
+        return if (gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, ms)) "long-pressed [$id]" else "long press failed"
+    }
+
+    suspend fun longPressAt(x: Int, y: Int, ms: Long): String {
+        checkNotOwnApp()
+        return if (gesture(path(listOf(x.toFloat() to y.toFloat())), ms)) "long-pressed at $x,$y" else "long press failed"
+    }
+
+    /** All the words of element [id] and what is in it: the screen's list shortens long ones. */
+    fun textOf(id: Int, display: Int = 0): String {
+        val out = StringBuilder()
+        fun walk(n: AccessibilityNodeInfo) {
+            if (out.length > MAX_TEXT) return
+            val own = if (n.isPassword) "(hidden password)" else (n.text ?: n.contentDescription)?.toString().orEmpty()
+            if (own.isNotBlank()) out.append(own.trim()).append('\n')
+            for (i in 0 until n.childCount) n.getChild(i)?.let(::walk)
+        }
+        walk(node(id, display))
+        return when {
+            out.isBlank() -> "[$id] has no text"
+            out.length > MAX_TEXT -> out.substring(0, MAX_TEXT) + "\n(… more not shown)"
+            else -> out.toString().trimEnd()
+        }
     }
 
     /** Swipe the content: "up" shows what is below (like scrolling down a feed), "down" what is above. */
@@ -390,28 +453,45 @@ class AgentAccessibilityService : AccessibilityService() {
 
     /** A JPEG of the screen, scaled to [maxWidth], as base64; or an explanation when not allowed. */
     suspend fun screenshot(maxWidth: Int = 720): String =
-        shot { w, h -> Shot.scaled(w, h, maxWidth) }.fold({ it.jpegBase64 }, { it.message.orEmpty() })
+        shot(size = { w, h -> Shot.scaled(w, h, maxWidth) }).fold({ it.jpegBase64 }, { it.message.orEmpty() })
 
     /** The screen as a [Shot] of the [size] it gives for the screen's (the model's by default); a failure's message says why it can't be had. */
-    suspend fun shot(size: (Int, Int) -> Pair<Int, Int> = Shot::forModel): Result<Shot> {
+    suspend fun shot(area: Shot.Area? = null, size: (Int, Int) -> Pair<Int, Int> = Shot::forModel): Result<Shot> {
+        val full = capture().getOrElse { return Result.failure(it) }
+        if (area != null) return Result.success(closeUp(full, area))
+        val (w, h) = size(full.width, full.height)
+        return Result.success(Shot(jpeg(android.graphics.Bitmap.createScaledBitmap(full, w, h, true)), full.width, full.height, w, h, lookOf(full)))
+    }
+
+    /** The screen's colours now, or null when it can't be captured. */
+    suspend fun look(): Look? = capture().getOrNull()?.let { withContext(Dispatchers.Default) { lookOf(it).also { _ -> it.recycle() } } }
+
+    /** The screen's picture, full size. Android allows one every third of a second (one a second before 12): one asked for too soon is asked for again. */
+    private suspend fun capture(): Result<android.graphics.Bitmap> {
         checkNotOwnApp()
         if (android.os.Build.VERSION.SDK_INT < 30) return Result.failure(IllegalStateException("error: screenshots need Android 11+"))
-        val result = CompletableDeferred<android.graphics.Bitmap?>()
+        for (i in 1..CAPTURE_TRIES) {
+            val (picture, error) = captureOnce()
+            if (picture != null) return Result.success(picture)
+            if (error != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) break
+            delay(350)
+        }
+        return Result.failure(IllegalStateException("error: the screen can't be captured (protected window, or too soon after the last screenshot)"))
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private suspend fun captureOnce(): Pair<android.graphics.Bitmap?, Int> {
+        val result = CompletableDeferred<Pair<android.graphics.Bitmap?, Int>>()
         takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(s: ScreenshotResult) {
                 val hw = android.graphics.Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
-                result.complete(hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false))
+                result.complete(hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false) to 0)
                 s.hardwareBuffer.close()
             }
             // e.g. a secure window (payment, password manager): the system refuses, and that is right.
-            override fun onFailure(errorCode: Int) { result.complete(null) }
+            override fun onFailure(errorCode: Int) { result.complete(null to errorCode) }
         })
-        val full = kotlinx.coroutines.withTimeoutOrNull(5_000) { result.await() }
-            ?: return Result.failure(IllegalStateException("error: the screen can't be captured (protected window, or too soon after the last screenshot)"))
-        val (w, h) = size(full.width, full.height)
-        val small = android.graphics.Bitmap.createScaledBitmap(full, w, h, true)
-        val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
-        return Result.success(Shot(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), full.width, full.height, w, h))
+        return kotlinx.coroutines.withTimeoutOrNull(5_000) { result.await() } ?: (null to 0)
     }
 
     fun openApp(intent: Intent) {
@@ -444,7 +524,34 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private fun jpeg(b: android.graphics.Bitmap): String = java.io.ByteArrayOutputStream()
+            .also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray().let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+
+        /** Part [area] of the screen as pictured in [full], as large as the model's pictures may be. */
+        fun closeUp(full: android.graphics.Bitmap, area: Shot.Area): Shot {
+            val a = area.within(full.width, full.height)
+            val (w, h) = a.size()
+            val part = android.graphics.Bitmap.createBitmap(full, a.x, a.y, a.w, a.h)
+            return Shot(jpeg(android.graphics.Bitmap.createScaledBitmap(part, w, h, true)), full.width, full.height, w, h, lookOf(full), a)
+        }
+
+        private const val LATE_MS = 10L
+        const val TAP_MS = 60L
+        /** Between the taps of a double tap: Android takes 40 to 300 ms as one. */
+        const val TAP_GAP_MS = 80L
+        private const val MAX_TEXT = 8_000
         private const val MAX_ELEMENTS = 220
+        private const val CAPTURE_TRIES = 4
+
+        /** [picture] of a [screenW] x [screenH] screen as a [Look]. */
+        fun lookOf(picture: android.graphics.Bitmap, screenW: Int = picture.width, screenH: Int = picture.height): Look {
+            val (w, h) = Look.size(screenW, screenH)
+            // Halved step by step: scaled down at once, a cell would be a pixel or two of its area, and flicker.
+            var small = picture
+            while (small.width > w * 2) small = android.graphics.Bitmap.createScaledBitmap(small, small.width / 2, maxOf(1, small.height / 2), true)
+            small = android.graphics.Bitmap.createScaledBitmap(small, w, h, true)
+            return Look(w, h, IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }, screenW, screenH)
+        }
         private const val OWN_APP =
             "The assistant app itself is in front (the user is looking at it). Do not operate it. " +
                 "Use native_open_app to go back to the app you were working in, or stop and report to the user."

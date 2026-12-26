@@ -20,8 +20,11 @@ class PhoneActions(private val context: Context) {
      */
     private val lastFront = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Per session: how the screen looked in the last picture its model got, which "watch" compares with. */
+    private val lastShown = java.util.concurrent.ConcurrentHashMap<String, Look>()
+
     /** A session's new run begins: what its earlier runs left in front says nothing about this one. */
-    fun runStarted(session: String) { lastFront.remove(session) }
+    fun runStarted(session: String) { lastFront.remove(session); lastShown.remove(session) }
 
     /**
      * [paused]: the session was paused while this action waited (the user looking at the app); the
@@ -30,14 +33,40 @@ class PhoneActions(private val context: Context) {
     suspend fun run(m: JSONObject, target: Target = Target.Main, paused: () -> Boolean = { false }): String {
         val action = m.getString("action")
         android.util.Log.d(TAG, "$action start (display ${target.displayId})")
+        if (target is Target.Main) awaitPanel(m.optString("session"), paused)?.let { return it }
         return runAction(m, target, paused).also {
             android.util.Log.d(TAG, "$action → ${it.lineSequence().firstOrNull()?.take(60)}")
             if (target is Target.Main) {
                 val session = m.optString("session")
                 AgentAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
                     ?.let { pkg -> lastFront[session] = pkg } ?: lastFront.remove(session)
+                if (AgentAccessibilityService.instance?.panelInFront() != true) panelKnown -= session
+                else if (action in OPENS_PANEL) panelKnown += session
             }
         }
+    }
+
+    /** Sessions that opened the notification shade themselves, or have waited long enough for the user to close it. */
+    private val panelKnown = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * The user pulled the notification shade down, maybe to press this task's Stop: the task must not swipe it away under
+     * their finger. Waits until it is closed, at most [PANEL_MS]; returns why the action is not to be done, if so.
+     */
+    private suspend fun awaitPanel(session: String, paused: () -> Boolean): String? {
+        val svc = AgentAccessibilityService.instance ?: return null
+        if (!svc.panelInFront()) { panelKnown -= session; return null }
+        if (session in panelKnown) return null
+        val gen = generation.get()
+        val start = android.os.SystemClock.elapsedRealtime()
+        while (svc.panelInFront()) {
+            if (generation.get() != gen) return "stopped by the user"
+            if (paused()) return "paused by the user before this action; do it again when you continue"
+            if (android.os.SystemClock.elapsedRealtime() - start >= PANEL_MS) { panelKnown += session; break }
+            kotlinx.coroutines.delay(200)
+        }
+        android.util.Log.d(TAG, "waited ${android.os.SystemClock.elapsedRealtime() - start} ms for the user to close the shade")
+        return null
     }
 
     private suspend fun runAction(m: JSONObject, target: Target, paused: () -> Boolean): String {
@@ -64,31 +93,102 @@ class PhoneActions(private val context: Context) {
         if (waitedForUser) android.util.Log.d("PhoneActions", "${m.getString("action")} waited ${android.os.SystemClock.elapsedRealtime() - waitStart} ms for the user to leave the app")
         val a = m.optJSONObject("args") ?: JSONObject()
         val action = m.getString("action")
+        val session = m.optString("session")
+        suspend fun look(): Look? = when (target) {
+            Target.Main -> if (svc.ownAppInFront()) null else svc.look()
+            is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { lookVirtual(target) }
+        }
+        if (action == "watch") return watch(session, a, ::look) {
+            if (generation.get() != gen) "stopped by the user" else if (paused()) "paused by the user" else null
+        }
         // open_app may wait for a slow app to start (see openOnDisplay), then for its screen to settle.
         return kotlinx.coroutines.withTimeoutOrNull(if (action == "open_app") 30_000 else 15_000) {
-            when (target) {
+            if (action == "settle" || action == "screenshot" && a.optBoolean("settled")) atRest(::look)
+            if (action == "settle") "settled"
+            else if (action == "screenshot") when (target) {
+                Target.Main -> svc.shot(Shot.Area.of(a))
+                is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { shotVirtual(target, Shot.Area.of(a)) }
+            }.fold({ shot -> shot.look?.let { lastShown[session] = it }; shot.pack() }, { it.message.orEmpty() })
+            else when (target) {
                 Target.Main -> act(svc, action, a)
                 is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { actVirtual(svc, target, action, a) }
             }
         } ?: "$action timed out"
     }
 
+    /** Wait until the screen has come to rest, at most [REST_MS]: a game draws its moves without telling accessibility. */
+    private suspend fun atRest(look: suspend () -> Look?) {
+        val start = android.os.SystemClock.elapsedRealtime()
+        var before = look() ?: return
+        while (android.os.SystemClock.elapsedRealtime() - start < REST_MS) {
+            kotlinx.coroutines.delay(350)
+            val now = look() ?: return
+            if (before.changed(now) <= Look.AT_REST) return
+            before = now
+        }
+    }
+
+    /**
+     * Wait until the place x, y looks different than in the last picture the model got, at most ms. Compared with that
+     * picture, not with now: what changed while the model was thinking counts too, and isn't waited for in vain.
+     */
+    private suspend fun watch(session: String, a: JSONObject, look: suspend () -> Look?, interrupted: () -> String?): String {
+        val (x, y) = a.getInt("x") to a.getInt("y")
+        val ms = a.optLong("ms").coerceIn(0, MAX_WATCH_MS)
+        val start = android.os.SystemClock.elapsedRealtime()
+        var before = lastShown[session]
+        while (true) {
+            interrupted()?.let { return it }
+            val now = look()
+            val waited = android.os.SystemClock.elapsedRealtime() - start
+            if (now != null) {
+                if (before == null) before = now
+                if (before.changedAt(now, x, y) >= Look.DIFFERENT) return "$x,$y changed after ${waited / 1000} s"
+            }
+            if (waited >= ms) return "no change at $x,$y in ${waited / 1000} s"
+            kotlinx.coroutines.delay(minOf(700, ms - waited).coerceAtLeast(1))
+        }
+    }
+
+    private fun lookVirtual(t: Target.Virtual): Look? {
+        // Twice the cells: small to encode, and still an average for each.
+        val bytes = t.io.screenshot(Look.size(t.width, t.height).first * 2, 80)
+        return decoded(bytes)?.let { AgentAccessibilityService.lookOf(it, t.width, t.height) }
+    }
+
+    private fun shotVirtual(t: Target.Virtual, area: Shot.Area?): Result<Shot> {
+        if (area != null) return decoded(t.io.screenshot(t.width, 90))?.let { Result.success(AgentAccessibilityService.closeUp(it, area)) }
+            ?: Result.failure(IllegalStateException("error: no picture of this screen yet; try again"))
+        val (w, h) = Shot.forModel(t.width, t.height)
+        // The helper scales by width: the width that fits the model's size gives that size.
+        val bytes = t.io.screenshot(w, 70)
+        if (bytes.isEmpty()) return Result.failure(IllegalStateException("error: no picture of this screen yet; try again"))
+        val look = decoded(bytes)?.let { AgentAccessibilityService.lookOf(it, t.width, t.height) }
+        return Result.success(Shot(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP), t.width, t.height, w, h, look))
+    }
+
+    private fun decoded(jpeg: ByteArray) = if (jpeg.isEmpty()) null else android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+
     /** The same actions on a session's own virtual display: reading and node actions through accessibility, input through the shell helper. */
     private suspend fun actVirtual(svc: AgentAccessibilityService, t: Target.Virtual, action: String, a: JSONObject): String {
         val d = t.displayId
         // After an action that may open a window, bring back any task the session's apps opened on the
         // phone's own screen (see reclaim), then wait for this display to settle.
-        suspend fun String.settled(maxMs: Long = 3_000) = also { svc.awaitIdle(d, maxMs = maxMs); svc.awaitWindow(d); svc.awaitContent(d) }.let { r ->
+        suspend fun String.settled(maxMs: Long = 3_000) = also { svc.awaitIdle(d, maxMs = maxMs); svc.awaitWindow(d); svc.awaitContent(d, byPlace = action in BY_PLACE) }.let { r ->
             if (action in LAUNCHING && t.apps.isNotEmpty()) reclaim(t)?.let { "$r\n$it" } ?: r else r
         }
         return when (action) {
             "read_screen" -> svc.readScreen(d, t.width, t.height)
             "tap" -> svc.tap(a.getInt("id"), d) { x, y -> t.io.tap(x, y, 60) }.settled()
-            "tap_at" -> (if (t.io.tap(a.getInt("x").toFloat(), a.getInt("y").toFloat(), 60)) "tapped at ${a.getInt("x")},${a.getInt("y")}" else "tap failed").settled()
+            "tap_at" -> tapVirtual(t, a.getInt("x"), a.getInt("y"), a.times()).settled()
+            "gesture" -> Finger.parse(a).fold({ if (t.io.gesture(it)) gestured(it) else "gesture failed" }, { it.message.orEmpty() }).settled()
+            "read_text" -> svc.textOf(a.getInt("id"), d)
             "drag" -> drag(a) { x1, y1, x2, y2, move, hold ->
                 if (t.io.drag(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), move, hold)) dragged(x1, y1, x2, y2, hold) else "drag failed"
             }.settled()
-            "long_press" -> svc.centerOf(a.getInt("id"), d).let { (x, y) -> if (t.io.tap(x, y, 700)) "long-pressed [${a.getInt("id")}]" else "long press failed" }.settled()
+            "long_press" -> (if (a.has("id")) svc.centerOf(a.getInt("id"), d) else a.getInt("x").toFloat() to a.getInt("y").toFloat()).let { (x, y) ->
+                if (t.io.tap(x, y, a.pressMs())) "long-pressed " + (if (a.has("id")) "[${a.getInt("id")}]" else "at ${a.getInt("x")},${a.getInt("y")}") else "long press failed"
+            }.settled()
             "type_text" -> if (!a.has("id")) typeVirtual(svc, t, a.getString("text"), a.optBoolean("submit")).settled()
             else svc.typeText(a.getInt("id"), a.getString("text"), d).let { typed ->
                 if (!a.optBoolean("submit") || !typed.startsWith("typed")) typed else "$typed; ${enterVirtual(svc, t, a.getInt("id"))}"
@@ -98,16 +198,9 @@ class PhoneActions(private val context: Context) {
             "press_key" -> when (a.getString("key")) {
                 "back" -> (if (t.io.key(android.view.KeyEvent.KEYCODE_BACK)) "pressed back" else "could not press back").settled()
                 "enter" -> enterVirtual(svc, t, null).settled()
-                else -> "This task runs on a screen of its own, without a home screen or recent apps: use native_open_app to switch apps."
+                else -> "This task runs on a screen of its own, without a home screen, recent apps or notifications: use native_open_app to switch apps."
             }
-            "open_app" -> openOnDisplay(svc, t, a.getString("app")).settled(maxMs = 5_000)
-            "screenshot" -> Shot.forModel(t.width, t.height).let { (w, h) ->
-                // The helper scales by width: the width that fits the model's size gives that size.
-                t.io.screenshot(w, 70).let {
-                    if (it.isEmpty()) "error: no picture of this screen yet; try again"
-                    else Shot(android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP), t.width, t.height, w, h).pack()
-                }
-            }
+            "open_app" -> openOnDisplay(svc, t, a.optString("app"), a.optString("url")).settled(maxMs = 5_000)
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"), d)
             else -> "unknown action"
         }
@@ -118,8 +211,8 @@ class PhoneActions(private val context: Context) {
      * launching one that is elsewhere moves it here. So: never take an app another running task is using,
      * nor a single-task app the user has open in front of them; and check that it really came here.
      */
-    private suspend fun openOnDisplay(svc: AgentAccessibilityService, t: Target.Virtual, app: String): String {
-        val (label, component) = resolveApp(app).getOrElse { return it.message.orEmpty() }
+    private suspend fun openOnDisplay(svc: AgentAccessibilityService, t: Target.Virtual, app: String, url: String): String {
+        val (label, component) = (if (url.isEmpty()) resolveApp(app) else resolveLink(url, app)).getOrElse { return it.message.orEmpty() }
         val pkg = component.substringBefore('/')
         val before = t.io.tasks()
         if (before != null) {
@@ -135,7 +228,7 @@ class PhoneActions(private val context: Context) {
         val hiddenBefore = before?.tasks?.filter { it.display == 0 && it.pkg == pkg && !it.visible }?.map { it.id }?.toSet().orEmpty()
         if (pkg !in t.apps && t.io.isRunning(pkg)) t.wereRunning += pkg
         t.apps += pkg
-        val out = t.io.startActivity(component)
+        val out = if (url.isEmpty()) t.io.startActivity(component) else t.io.openLink(component, url)
         if ("Error" in out) return "could not open $label: ${out.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()}"
         // Wait until the app is on this display and shows a window we can read: a cold start can take many
         // seconds, and before that the model would find an empty screen. Meanwhile, on an untrusted display
@@ -217,9 +310,11 @@ class PhoneActions(private val context: Context) {
         return when (action) {
             "read_screen" -> svc.readScreen()
             "tap" -> svc.tap(a.getInt("id")).settled(svc)
-            "tap_at" -> svc.tapAt(a.getInt("x"), a.getInt("y")).settled(svc)
-            "drag" -> drag(a) { x1, y1, x2, y2, move, hold -> svc.drag(x1, y1, x2, y2, move, hold) }.settled(svc)
-            "long_press" -> svc.longPress(a.getInt("id")).settled(svc)
+            "tap_at" -> svc.tapAt(a.getInt("x"), a.getInt("y"), a.times()).settled(svc, byPlace = true)
+            "gesture" -> Finger.parse(a).fold({ svc.gesture(it) }, { it.message.orEmpty() }).settled(svc, byPlace = true)
+            "read_text" -> svc.textOf(a.getInt("id"))
+            "drag" -> drag(a) { x1, y1, x2, y2, move, hold -> svc.drag(x1, y1, x2, y2, move, hold) }.settled(svc, byPlace = true)
+            "long_press" -> (if (a.has("id")) svc.longPress(a.getInt("id"), a.pressMs()) else svc.longPressAt(a.getInt("x"), a.getInt("y"), a.pressMs())).settled(svc)
             "type_text" -> if (!a.has("id")) svc.typeIntoFocused(a.getString("text"), a.optBoolean("submit")).settled(svc) else svc.typeText(a.getInt("id"), a.getString("text")).let { typed ->
                 if (!a.optBoolean("submit") || !typed.startsWith("typed")) typed
                 else "$typed; " + if (svc.imeEnter(a.getInt("id"))) "pressed enter" else NO_ENTER
@@ -227,8 +322,7 @@ class PhoneActions(private val context: Context) {
             "scroll" -> svc.scroll(a.optInt("id", -1), a.getString("direction") == "forward").settled(svc)
             "swipe" -> svc.swipe(a.getString("direction"), a.optDouble("fraction", 0.6).toFloat()).settled(svc)
             "press_key" -> (if (a.getString("key") == "enter") (if (svc.imeEnter(null)) "pressed enter" else NO_ENTER) else svc.pressKey(a.getString("key"))).settled(svc)
-            "open_app" -> openApp(svc, a.getString("app")).settled(svc, maxMs = 5_000)
-            "screenshot" -> svc.shot().fold({ it.pack() }, { it.message.orEmpty() })
+            "open_app" -> openApp(svc, a.optString("app"), a.optString("url")).settled(svc, maxMs = 5_000)
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"))
             else -> "unknown action"
         }
@@ -286,10 +380,38 @@ class PhoneActions(private val context: Context) {
     }
 
     /** Every action returns only once the screen has settled, so the next read sees the result. */
-    private suspend fun String.settled(svc: AgentAccessibilityService, maxMs: Long = 3_000) = also { svc.awaitIdle(maxMs = maxMs); svc.awaitContent() }
+    private suspend fun String.settled(svc: AgentAccessibilityService, maxMs: Long = 3_000, byPlace: Boolean = false) =
+        also { svc.awaitIdle(maxMs = maxMs); svc.awaitContent(byPlace = byPlace) }
+
+    private suspend fun tapVirtual(t: Target.Virtual, x: Int, y: Int, times: Int): String {
+        repeat(times) { i ->
+            if (i > 0) kotlinx.coroutines.delay(AgentAccessibilityService.TAP_GAP_MS)
+            if (!t.io.tap(x.toFloat(), y.toFloat(), AgentAccessibilityService.TAP_MS)) return "tap failed"
+        }
+        return tapped(x, y, times)
+    }
+
+    /** What opens [url] here: [app] if one is named, else the phone's own choice for such links. */
+    private fun resolveLink(url: String, app: String): Result<Pair<String, String>> {
+        PhonePolicy.openable(url)?.let { return Result.failure(IllegalArgumentException(it)) }
+        val pm = context.packageManager
+        val pkg = if (app.isEmpty()) null else resolveApp(app).getOrElse { return Result.failure(it) }.second.substringBefore('/')
+        val view = view(url, pkg)
+        val hits = pm.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY).filter { it.activityInfo.packageName != context.packageName }
+        // Without a default app for it Android would show its own list to choose from: take the first.
+        val chosen = pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { a -> hits.firstOrNull { it.activityInfo.packageName == a.packageName } }
+            ?: hits.firstOrNull() ?: return Result.failure(IllegalArgumentException("No app here opens this link${if (pkg != null) " in $app" else ""}."))
+        val a = chosen.activityInfo
+        return Result.success(chosen.loadLabel(pm).toString() to android.content.ComponentName(a.packageName, a.name).flattenToShortString())
+    }
+
+    private fun view(url: String, pkg: String?) = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg)
+        // A browser shows the links of one app in one tab, instead of a new one for each.
+        .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, context.packageName)
 
     /** An installed app by name or package: its label and launcher component ("package/.Activity"). */
     private fun resolveApp(app: String): Result<Pair<String, String>> {
+        if (app.isBlank()) return Result.failure(IllegalArgumentException("Give app (its name) or url (a link to open)."))
         val pm = context.packageManager
         val launchers = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL,
@@ -326,7 +448,12 @@ class PhoneActions(private val context: Context) {
         }.ifEmpty { null }
     }
 
-    private fun openApp(svc: AgentAccessibilityService, app: String): String {
+    private fun openApp(svc: AgentAccessibilityService, app: String, url: String): String {
+        if (url.isNotEmpty()) {
+            val (label, component) = resolveLink(url, app).getOrElse { return it.message.orEmpty() }
+            svc.openApp(view(url, null).setComponent(android.content.ComponentName.unflattenFromString(component)))
+            return "opened the link in $label (${component.substringBefore('/')})"
+        }
         val (label, component) = resolveApp(app).getOrElse { return it.message.orEmpty() }
         val pkg = component.substringBefore('/')
         val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return "\"$app\" can't be launched."
@@ -347,7 +474,19 @@ class PhoneActions(private val context: Context) {
             "Open the app you need with native_open_app first."
         private const val NO_ENTER = "could not press enter: no text field has focus. Tap the field first, or tap the app's own Go / Search button or a suggestion"
         /** Actions after which an app may have opened a new window. */
-        private val LAUNCHING = setOf("tap", "tap_at", "drag", "long_press", "type_text", "press_key", "open_app")
+        private val LAUNCHING = setOf("tap", "tap_at", "drag", "gesture", "long_press", "type_text", "press_key", "open_app")
+
+        /** Actions on a place on the screen, not on an element of it. */
+        private val BY_PLACE = setOf("tap_at", "drag", "gesture")
+        /** Actions that can open the notification shade. */
+        private val OPENS_PANEL = setOf("swipe", "drag", "gesture", "press_key")
+        /** How long a task waits for the user to close the shade. */
+        private const val PANEL_MS = 20_000L
+
+        /** How long a screen may take to come to rest before it is taken as it is. */
+        private const val REST_MS = 2_500L
+        /** The longest "watch". */
+        const val MAX_WATCH_MS = 60_000L
 
         /** The longest move or hold of one drag (the shell helper allows as much). */
         const val MAX_DRAG_MS = 10_000L
@@ -357,6 +496,12 @@ class PhoneActions(private val context: Context) {
             a.getInt("x1"), a.getInt("y1"), a.getInt("x2"), a.getInt("y2"),
             a.optLong("duration_ms", 300).coerceIn(50, MAX_DRAG_MS), a.optLong("hold_ms", 0).coerceIn(0, MAX_DRAG_MS),
         )
+
+        private fun JSONObject.times() = optInt("times", 1).coerceIn(1, PhonePolicy.MAX_TAPS)
+        private fun JSONObject.pressMs() = optLong("hold_ms", 700).coerceIn(500, MAX_DRAG_MS)
+
+        fun tapped(x: Int, y: Int, times: Int) = "tapped at $x,$y" + if (times > 1) ", $times times" else ""
+        fun gestured(fingers: List<Finger>) = "gesture done with ${fingers.size} finger${if (fingers.size == 1) "" else "s"}"
 
         fun dragged(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long) =
             "dragged from $x1,$y1 to $x2,$y2" + if (holdMs > 0) " and held $holdMs ms" else ""

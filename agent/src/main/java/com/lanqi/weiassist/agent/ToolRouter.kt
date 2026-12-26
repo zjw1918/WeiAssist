@@ -49,8 +49,7 @@ class ToolRouter(
             ToolCatalog.PHONE -> when (tool) {
                 // A scratchpad for the model: nothing happens on the phone.
                 "note" -> ToolResult("noted")
-                "screenshot" -> screenshot(phone(session, tool, args))
-                else -> ToolResult(phone(session, tool, args))
+                else -> seen(phone(session, tool, args))
             }
             ToolCatalog.BASH ->
                 if (!gate(session)) ToolResult("stopped by the user")
@@ -104,12 +103,13 @@ class ToolRouter(
             (if (args.has("timeout") && !args.isNull("timeout")) args.optInt("timeout", BASH_TIMEOUT) else BASH_TIMEOUT).coerceIn(1, BASH_MAX_TIMEOUT)
 
         /**
-         * A packed [com.lanqi.weiassist.phone.Shot] becomes the picture, captioned with how its pixels map to tap_at's.
+         * What a phone tool answered: its words, and the picture if one came with them. A packed [com.lanqi.weiassist.phone.Shot] becomes the picture, captioned with how its pixels map to tap_at's.
          * Anything else is a message for the model (an error, paused, no app yet): as an image it would make the provider reject the request.
          */
-        fun screenshot(data: String): ToolResult {
-            val shot = com.lanqi.weiassist.phone.Shot.parse(data)?.takeIf { it.jpegBase64.startsWith("/9j/") } ?: return ToolResult(data)
-            return ToolResult(shot.caption(), image = shot.jpegBase64)
+        fun seen(data: String): ToolResult {
+            val (text, picture) = com.lanqi.weiassist.phone.Shot.split(data)
+            val shot = picture?.takeIf { it.jpegBase64.startsWith("/9j/") } ?: return ToolResult(data)
+            return ToolResult(if (text.isEmpty()) shot.caption() else "$text\n\n${shot.caption()}", image = shot.jpegBase64)
         }
 
         /** A supervisor tool (its bare name) as SessionCommands' action and arguments. */

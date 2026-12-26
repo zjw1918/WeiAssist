@@ -40,6 +40,8 @@
     </plurals>
     <!-- A phone session that works for an agent: %1$s is its name. -->
     <string name="phone_task_title">For %1$s</string>
+    <string name="pane_core">Workspace agent</string>
+    <string name="pane_told">Passed on to %1$s. The answer comes in its terminal, in Workspaces.</string>
     <string name="notif_pane_waits">It waits for you in its terminal.</string>
     <string name="notif_pane_ended">See its terminal.</string>
     <string name="continue_task">The app was restarted while you were working on this task. Look at the screen again and continue where you left off.</string>

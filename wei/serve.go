@@ -40,6 +40,8 @@ type server struct {
 	messages    []*Message
 	lastMessage int
 	phones      int               // apps connected that take what agents ask the phone
+	phoneLink   *phoneLink        // the app's connection for the phone's tools (phone.go)
+	phoneTools  json.RawMessage   // those tools, as the app last gave them
 	runs        map[string]int    // the `wei run` connections of each pane
 	between     map[[2]string]int // messages between two panes since the user last typed to one of them
 }
@@ -204,6 +206,12 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.say(c, Answer{Workspace: q.Workspace}, s.closeWorkspace(q))
 	case "ask", "send":
 		s.ask(c, r, q)
+	case "phone-serve":
+		s.phoneServe(c, r, q)
+	case "phone-tools":
+		s.phoneToolList(c, r, q)
+	case "phone-call":
+		s.phoneDo(c, r, q)
 	case "phone-take", "phone-answer":
 		s.say(c, Answer{}, s.phoneDid(q))
 	case "reply":
@@ -373,6 +381,8 @@ func (s *server) drop(p *Pane) { // locked
 		tmuxClose(p.ID)
 	}
 	_ = os.Remove(screenPath(p.ID))
+	_ = os.RemoveAll(filepath.Join(home(), "agy", p.ID)) // agent.sh wrote these for it
+	_ = os.Remove(filepath.Join(home(), "pi-phone-"+p.ID+".js"))
 	s.panes = slices.DeleteFunc(s.panes, func(o *Pane) bool { return o == p })
 }
 

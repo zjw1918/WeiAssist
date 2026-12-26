@@ -32,11 +32,15 @@ interface DisplayIo {
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean
     /** Press at x1,y1, move to x2,y2 over [moveMs], stay there [holdMs], lift. */
     fun drag(x1: Float, y1: Float, x2: Float, y2: Float, moveMs: Long, holdMs: Long): Boolean
+    /** Several fingers at once. */
+    fun gesture(fingers: List<Finger>): Boolean
     fun key(keyCode: Int): Boolean
     /** JPEG bytes, empty if there is no frame. */
     fun screenshot(maxWidth: Int, quality: Int): ByteArray
     /** Launch "package/.Activity"; returns `am`'s output. */
     fun startActivity(component: String): String
+    /** Open [url] (one [PhonePolicy.openable] allows) with "package/.Activity"; returns `am`'s output. */
+    fun openLink(component: String, url: String): String
     /** Which apps are on which display now, or null if unknown. */
     fun tasks(): DisplayTasks?
     /** Move a task to this display. */

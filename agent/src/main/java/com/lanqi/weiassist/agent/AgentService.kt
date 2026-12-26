@@ -72,7 +72,8 @@ class AgentService : Service() {
                         if (appVisible()) return@launch
                         Log.i(TAG, "could not come back to the front (blocked?): notifying instead")
                     }
-                    if (clients == 0 || !appVisible()) notifyFinished(f.id)
+                    // (An agent in a workspace: its terminal says what came of it, and that is told already, see onPane.)
+                    if ((clients == 0 || !appVisible()) && controller.sessions.summary(f.id)?.core != PanePhone.ID) notifyFinished(f.id)
                 }
             }
         }
@@ -203,7 +204,10 @@ class AgentService : Service() {
      * some phones still block it, so the caller checks and falls back to the notification.
      */
     private fun returnToApp(session: String): Boolean = runCatching {
-        startActivity(openApp(session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        // An agent in a workspace answers in its terminal.
+        val pane = if (controller.sessions.summary(session)?.core == PanePhone.ID) controller.workspaces.paneOf(session) else null
+        val to = if (pane != null) openApp().putExtra(EXTRA_PANE, pane) else openApp(session)
+        startActivity(to.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }.onFailure { Log.w(TAG, "could not come back to the front: $it") }.isSuccess
 
     /** The app's launcher screen (this module doesn't know the UI's activity class), optionally at a session. */

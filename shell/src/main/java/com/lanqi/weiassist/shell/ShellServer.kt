@@ -64,12 +64,17 @@ class ShellServer private constructor(
 
     override fun releaseDisplay(displayId: Int) { displays.release(displayId); log("display $displayId released") }
 
-    override fun startActivity(displayId: Int, component: String): String {
+    override fun startActivity(displayId: Int, component: String): String = start(displayId, component, "")
+
+    override fun openLink(displayId: Int, component: String, url: String): String =
+        start(displayId, component, " -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${url.replace("'", "'\\''")}'")
+
+    private fun start(displayId: Int, component: String, what: String): String {
         require(displays.has(displayId)) { "no display $displayId" }
         require(Regex("[\\w.]+/[\\w.$]+").matches(component)) { "bad component $component" }
         // A task of its own (NEW_TASK | MULTIPLE_TASK): an app the user has open on the phone's screen stays there.
         // Quoted: class names may contain '$' (YouTube's Shell$HomeActivity), which sh would expand.
-        val r = exec("am start --display $displayId --user 0 -f 0x18000000 -n '$component'", 10_000)
+        val r = exec("am start --display $displayId --user 0 -f 0x18000000$what -n '$component'", 10_000)
         return r.getString("out").orEmpty().trim()
     }
 
@@ -79,6 +84,7 @@ class ShellServer private constructor(
         displays.has(displayId) && displays.swipe(displayId, x1, y1, x2, y2, durationMs)
     override fun drag(displayId: Int, x1: Float, y1: Float, x2: Float, y2: Float, moveMs: Long, holdMs: Long) =
         displays.has(displayId) && displays.drag(displayId, x1, y1, x2, y2, moveMs, holdMs)
+    override fun gesture(displayId: Int, fingers: FloatArray) = displays.has(displayId) && displays.gesture(displayId, fingers)
     override fun key(displayId: Int, keyCode: Int) = displays.has(displayId) && displays.key(displayId, keyCode)
 
     override fun activities(): String =

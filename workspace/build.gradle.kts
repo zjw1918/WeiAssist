@@ -59,7 +59,7 @@ androidComponents {
         val task = tasks.register<BuildWei>("buildWei${variant.name.replaceFirstChar(Char::uppercase)}") {
             description = "Builds wei for Termux into this variant's assets."
             weiDir.set(weiSources)
-            sources.from(fileTree(weiSources) { include("*.go", "go.mod", "go.sum", "agent.sh", "guide.md"); exclude("*_test.go") })
+            sources.from(fileTree(weiSources) { include("*.go", "go.mod", "go.sum", "agent.sh", "*.md"); exclude("*_test.go") })
         }
         variant.sources.assets?.addGeneratedSourceDirectory(task, BuildWei::outputDir)
     }

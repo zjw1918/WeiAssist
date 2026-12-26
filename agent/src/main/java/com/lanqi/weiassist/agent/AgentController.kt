@@ -61,9 +61,14 @@ class AgentController(context: Context) {
         signedOutMessage = appContext.getString(R.string.err_agy_signed_out),
         log = { android.util.Log.d("AgyEngine", it) },
     )
+    /** The agents in the workspaces, as far as they use the phone: no engine to choose, but the core of those sessions. */
+    private val panePhone = PanePhone(
+        appContext.getString(R.string.pane_core), paneApp(), scope, Dispatchers.Main.immediate,
+        told = { pane -> appContext.getString(R.string.pane_told, workspacePane(pane)?.name ?: pane) },
+    ).also { workspaces.panePhone = it }
     /** The installed AI cores; a session runs on the one it was made with. New ones use the saved default. */
-    private val cores = CoreRegistry(listOf(pi, dsh, agy), defaultId = PiEngine.ID).also { r ->
-        context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("core", null)?.takeIf { r[it] != null }?.let { r.defaultId = it }
+    private val cores = CoreRegistry(listOf(pi, dsh, agy, panePhone), defaultId = PiEngine.ID).also { r ->
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("core", null)?.takeIf { r[it] != null && it != PanePhone.ID }?.let { r.defaultId = it }
     }
     /** Sign-in, providers and the model catalog: Pi keeps them, and every core uses the model chosen there. */
     private val accounts: CoreAccounts = pi
@@ -99,6 +104,33 @@ class AgentController(context: Context) {
                 isError = true,
             )
         return com.lanqi.weiassist.core.ToolResult(Ask.answerText(ask, answers))
+    }
+
+    private fun workspacePane(id: String) = (workspaces.state.value as? Workspaces.State.On)?.now?.pane(id)
+
+    /** What agents in the workspaces need to use the phone (see PanePhone). */
+    private fun paneApp(): PanePhone.App = object : PanePhone.App {
+        override fun session(pane: String) = workspaces.phoneSession(pane)?.takeIf { sessions.summary(it) != null }
+        override fun pane(session: String) = workspaces.paneOf(session)
+        override fun create(pane: com.lanqi.weiassist.workspace.Pane) =
+            sessions.create(phone = true, title = appContext.getString(R.string.phone_task_title, pane.name), termux = false, core = PanePhone.ID)
+                .also { workspaces.setPhoneSession(pane.id, it) }
+        override suspend fun begin(session: String, fresh: Boolean): Boolean {
+            loaded.await()
+            if (!sessions.prepareRun(session, fresh)) return false
+            if (!busy(session)) event(session, JSONObject().put("type", "agent_start").put("session", session))
+            return true
+        }
+        override fun busy(session: String) = sessions.live(session)?.busy == true
+        override fun paused(session: String) = sessions.isPaused(session)
+        override fun stoppedByUser(session: String) = sessions.stoppedByUser(session)
+        override fun event(session: String, m: JSONObject) = onCore(CoreEvent(PanePhone.ID, m))
+        override suspend fun tell(pane: String, text: String) = workspaces.tell(pane, text)
+        override suspend fun picture(type: String, data: String, mime: String): Pair<List<JSONObject>, String> {
+            // Antigravity passes only small pictures on to its model.
+            val parts = if (type == "agy") kotlinx.coroutines.withContext(Dispatchers.Default) { runCatching { com.lanqi.weiassist.agy.AgyPicture.split(data) }.getOrNull() } else null
+            return if (parts == null) listOf(PanePhone.image(data, mime)) to "" else parts.parts.map { PanePhone.image(it, parts.type) } to parts.note
+        }
     }
 
     /** The user's choice in Settings → File access. */
@@ -592,7 +624,7 @@ class AgentController(context: Context) {
         return false
     }
 
-    private fun canAnswer(core: String) = core == com.lanqi.weiassist.agy.AgyEngine.ID || mockBaseUrl != null || _state.value.hasProvider
+    private fun canAnswer(core: String) = core == PanePhone.ID || core == com.lanqi.weiassist.agy.AgyEngine.ID || mockBaseUrl != null || _state.value.hasProvider
 
     private fun welcome(skip: Boolean) {
         _state.update { AgentReducer.skipWelcome(it, skip) }
@@ -834,7 +866,7 @@ class AgentController(context: Context) {
     data class Engine(val id: String, val name: String)
 
     /** The installed AI cores, Pi first. */
-    val engines: List<Engine> = cores.all.map { Engine(it.info.id, it.info.name) }
+    val engines: List<Engine> = cores.all.filter { it.info.id != PanePhone.ID }.map { Engine(it.info.id, it.info.name) }
 
     /** A core's name ("Pi", "DeepSeek Harness"), or its id for one this build doesn't have. */
     fun engineName(id: String): String = cores[id]?.info?.name ?: id

@@ -5,9 +5,11 @@ You see the screen through native_read_screen (text, ids, positions) and native_
 How to work:
 - First understand what the user wants. If the request is ambiguous in a way that matters (which item, which account,
   a budget or preference), ask one short question instead of guessing.
-- Open the right app with native_open_app, then work step by step, one action at a time. Every action waits for the screen
+- Open the right app with native_open_app, a web address with its url. Every action waits for the screen
   to settle (and for a page's content to load) and returns the screen it leaves, so you rarely need native_read_screen or native_wait.
-- To open a web address or search, type it into the field with native_type_text and submit: true (or native_press_key "enter"),
+- Each call takes seconds. When you know the next few steps (a form, a row of buttons, a search and its result), do them in one
+  native_steps call. Act one at a time only where you must see what comes up before you can decide.
+- To search, type into the field with native_type_text and submit: true (or native_press_key "enter"),
   or tap the app's own Go / Search button or a suggestion.
 - To see more of a list or feed, use native_swipe "up" (or native_scroll). Keep going until you have what you need, but don't loop:
   if the screen stops changing, you have reached the end.

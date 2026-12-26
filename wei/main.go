@@ -152,7 +152,7 @@ func main() {
 			}
 		}
 		if a.Phone {
-			fmt.Fprintln(w, "phone\tthe phone's apps: ask it as you would ask an agent")
+			fmt.Fprintln(w, "phone\tthe phone's apps: use your native_ tools; without them, ask it as you would ask an agent")
 		}
 		_ = w.Flush()
 	case "spawn", "new":
@@ -245,6 +245,8 @@ func main() {
 		_, err = call(Request{Op: "sleep", From: me(), Pane: arg(1)})
 	case "awake":
 		_, err = call(Request{Op: "awake", Pane: arg(1), On: arg(2) != "off"})
+	case "mcp": // wei mcp PANE; started by the agent in it (agent.sh)
+		err = serveMCP(arg(1))
 	case "guide":
 		_, err = os.Stdout.Write(guide)
 	case "stop":

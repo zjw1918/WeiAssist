@@ -27,13 +27,33 @@ object PhonePolicy {
      */
     const val SCREEN_NOW = "\n\nScreen now:\n"
 
+    /** In a screen's text: a web page fills most of it, and none of what it shows can be read (a game on a canvas). */
+    const val DRAWN_PAGE = "(the web page here can't be read as text: look at a picture of it)"
+
     const val STEP_LIMIT = "Step limit ($MAX_STEPS) reached: this was not done, and no more can be done in this task. " +
         "Don't call more tools. Report now: what you did and found, what is on the screen, what is left to do, and that a new message lets you go on from here."
     const val STUCK = "Not done: you have repeated this same action many times, and nothing shows that it works. Do something else: " +
         "take a screenshot, try another element or another way. If there is none, stop and tell the user what is in the way."
     const val STUCK_END = "Not done: you kept repeating an action that doesn't work, so no more can be done in this task. " +
         "Don't call more tools. Report now: what you did and found, what is on the screen, and where it got stuck."
+    /** Steps in one call of `steps`: a game's turn, or a form. */
+    const val MAX_BATCH = 20
+
+    /** Taps in one `tap_at`, in quick succession. */
+    const val MAX_TAPS = 10
+
+    /** Why `steps` leaves a step out: the user is asked about one call at a time, before it. */
+    const val ASK_ALONE = "it may need the user's OK. Do this one by itself, with its own tool instead of native_steps"
+
     const val DECLINED = "The user declined this action. Stop and tell the user."
+
+    /** Links that only show something, or prepare what the user still has to send: null if [url] is one, else why it isn't opened. */
+    fun openable(url: String): String? {
+        val scheme = url.substringBefore(':', "").lowercase()
+        return if (scheme in LINKS && url.none { it.isISOControl() || it.isWhitespace() }) null
+        else "This link can't be opened: it has to be a whole address without spaces that starts with ${LINKS.joinToString(", ") { "$it:" }}."
+    }
+    private val LINKS = listOf("https", "http", "geo", "market", "mailto", "tel", "smsto")
 
     private val ELEMENT = Regex("""^\[(\d+)]\s+(.*)$""")
 
@@ -62,6 +82,17 @@ object PhonePolicy {
             "|^(发送|发布|回复|评论|支付|付款|立即支付|确认支付|确认付款|去支付|购买|立即购买|马上抢|下单|提交订单|确认订单|结算|去结算|删除|移除|转账|提交|确认收货)",
         RegexOption.IGNORE_CASE,
     )
+
+    /** All of a line's words: its text, description and hint. */
+    fun wordsOf(line: String): List<String> = listOf(TEXT, DESCRIPTION, HINT).mapNotNull { first(line, it)?.trim() }
+
+    private val POSITION = Regex(""" @(-?\d+),(-?\d+)$""")
+    /** Where an element is, as its line ends. */
+    fun positionOf(line: String): String = POSITION.find(line)?.value.orEmpty()
+
+    /** What stays the same about an element when its screen is read again. */
+    fun sameness(line: String): String = line.replace(POSITION, "").split(' ').filter { it !in PASSING }.joinToString(" ")
+    private val PASSING = setOf("focused", "checked", "unchecked")
 
     /** Long texts are content (an email subject in a list), not a command, so only short labels count. */
     fun risky(label: String): Boolean = label.isNotEmpty() && label.length <= 20 && RISKY.containsMatchIn(label.trim())

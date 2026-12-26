@@ -26,6 +26,8 @@ interface IShellService {
     void releaseDisplay(int displayId);
     /** Launch [component] ("package/.Activity") on the display in a task of its own. Returns am's output. */
     String startActivity(int displayId, String component);
+    /** Open the link [url] with [component] there. Returns am's output. */
+    String openLink(int displayId, String component, String url);
     /** A JPEG of the display's latest frame, at most [maxWidth] wide; empty if there is no frame yet. */
     byte[] screenshot(int displayId, int maxWidth, int quality);
     /** Touch at a point; [durationMs] >= 500 is a long press. Returns whether input was injected. */
@@ -34,6 +36,8 @@ interface IShellService {
     boolean swipe(int displayId, float x1, float y1, float x2, float y2, long durationMs);
     /** Press at x1,y1, move to x2,y2 over [moveMs], keep the finger there for [holdMs], then lift (a joystick, a slider). */
     boolean drag(int displayId, float x1, float y1, float x2, float y2, long moveMs, long holdMs);
+    /** Several fingers at once. For each: when it comes down, how long it moves, how long it then stays (ms), how many points, and their x and y. */
+    boolean gesture(int displayId, in float[] fingers);
     /** A key (KeyEvent.KEYCODE_*) pressed and released on the display. */
     boolean key(int displayId, int keyCode);
     /** Which tasks and apps are on which display: the relevant lines of `dumpsys activity activities`. */
