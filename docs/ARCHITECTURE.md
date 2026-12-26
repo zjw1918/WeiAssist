@@ -107,6 +107,7 @@ turns a core's features off because another core lacks them. The contract is in 
   screen as continued strokes, on a session's display as injected events. `open_app` also opens a link, of the kinds
   `PhonePolicy.openable` allows. `screenshot` can show a part (`Shot.Area`), and `read_screen` one element's whole text.
   `wait` with a point ends when that place looks different (`Look`).
+  On the phone's own screen an action waits while the user touches it (`UserTouch`, `PhoneActions.awaitUser`).
   `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field), refuses an
   action repeated without effect (10 times; 25 where the screen can't be read), and stops a task after 500 actions; the
   model then reports. A core only declares the tools to its model, and may prune old screens from its context

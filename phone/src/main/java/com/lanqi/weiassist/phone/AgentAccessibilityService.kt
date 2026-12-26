@@ -38,10 +38,47 @@ class AgentAccessibilityService : AccessibilityService() {
             answer.complete(false)
         }
         openCards.clear()
+        unwatch.run()
         // The system may start a new instance before the old one is destroyed; only the current one clears.
         if (instance === this) { instance = null; _running.value = false }
         super.onDestroy()
     }
+    // ---- the user's touches -----------------------------------------------------------------------
+    /** When a finger of the user's last came down on the phone's own screen (uptime), but for 小维助手 itself. */
+    @Volatile var touchedAt = 0L
+        private set
+    private var watcher: android.view.View? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val unwatch = Runnable { watcher?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }; watcher = null }
+
+    /**
+     * Learn of the user's touches for the next minutes, while a task uses this screen. Android tells a window that something
+     * else was touched, though not where. (A pixel, see-through, that takes no touch itself.)
+     */
+    suspend fun watchTouches() = withContext(Dispatchers.Main) {
+        main.removeCallbacks(unwatch)
+        main.postDelayed(unwatch, WATCH_MS)
+        if (watcher != null) return@withContext
+        val v = object : android.view.View(this@AgentAccessibilityService) {
+            override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+                // The tasks' own taps and gestures come here too. They have no kind of tool; a finger has. (Not to be told by the
+                // flag for accessibility's events: while a service may do gestures, a finger's pass through it and have it as well.)
+                if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE && e.getToolType(0) != android.view.MotionEvent.TOOL_TYPE_UNKNOWN && !ownAppInFront())
+                    touchedAt = android.os.SystemClock.uptimeMillis()
+                return false
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.START }
+        runCatching { getSystemService(WindowManager::class.java).addView(v, lp) }.onSuccess { watcher = v }
+    }
+
+    /** When the app on the phone's own screen last changed (uptime). */
+    fun changedAt(): Long = lastUiEvent[0] ?: 0L
+
     /** Time of the last UI change event per display, for [awaitIdle]. */
     private val lastUiEvent = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     /** Likewise of the last window that came or went: what it shows may take longer to follow. */
@@ -576,6 +613,8 @@ class AgentAccessibilityService : AccessibilityService() {
 
         private const val LATE_MS = 10L
         private const val WINDOW_MS = 100L
+        /** Without an action on this screen for so long, its touches are nobody's concern. */
+        private const val WATCH_MS = 5 * 60_000L
         private const val SYSTEM_UI = "com.android.systemui"
         const val TAP_MS = 60L
         /** Between the taps of a double tap: Android takes 40 to 300 ms as one. */

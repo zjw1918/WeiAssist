@@ -321,6 +321,13 @@ nothing has changed since before the tap is it given 0.9 s to begin. Typing that
 Opening an app and going home take longer than they did when the old wait returned at once (0.2–0.4 s → 1.0–1.2 s). A swipe in a long list
 takes 2.3 s as before: the list glides that long.
 
+**The user's touches go first** (`UserTouch`; the phone's own screen only). A see-through window of one pixel learns that something else
+was touched, not where. A finger is told from the tasks' own taps by the tool's type, not by the flag for accessibility's events: a finger's
+have that as well while a service may do gestures. An action waits until 3 s after the last touch (up to 10 s while the app still moves).
+If the screen then isn't what the agent last saw, the action isn't done and the agent gets the new screen; after 30 s of use it is told so.
+Where the screen can't be read, any touch counts as a change. Touches in WeiAssist itself and on the confirmation card don't count. Tested
+on the Realme with a touch screen made by Android's `uinput` command, not with a hand.
+
 **Not tried yet:** Pi with the tools, pausing, a real game, and `gesture`, links and the new waits on a session's own (virtual) display.
 
 ## Security

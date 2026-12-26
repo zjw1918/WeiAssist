@@ -83,7 +83,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
             // the last, the picture waits for that itself.) An element is found when it is there.
             if (i > 0 && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
             val next = all.getOrNull(i + 1).takeIf { i + 1 < PhonePolicy.MAX_BATCH }
-            val said = try { step(session, t, screen, step, brief = step.fills() && next?.fills() == true) } catch (e: NotDone) { return (done + "step ${i + 1} of ${all.size} not done: ${e.message}").joinToString("\n") }
+            val said = try { step(session, t, screen, step, brief = step.fills() && next?.fills() == true) } catch (e: NotDone) { return (done + "step ${i + 1} of ${all.size} not done: ${e.message?.removePrefix("Not done: ")}").joinToString("\n") }
             done += "${i + 1}. $said"
             screen.old = true
         }
@@ -140,7 +140,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
 
         private suspend fun read(): String {
             old = true
-            return readScreen(session).also { if (!it.startsWith("app:")) throw NotDone(it.lineSequence().first()) }
+            return readScreen(session, again = true).also { if (!it.startsWith("app:")) throw NotDone(it.lineSequence().first()) }
         }
 
         /** The element [s] means now, by its id or by the words under [key]; it may take a moment to come. */
@@ -261,8 +261,9 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         if (k in PLACES && a.has(k) && b.has(k)) kotlin.math.abs(a.optInt(k) - b.optInt(k)) <= TAP_SLOP else a.opt(k)?.toString() == b.opt(k)?.toString()
     }
 
-    private suspend fun readScreen(session: String): String =
-        run(session, "read_screen", JSONObject()).also { task(session).apply { screen = PhonePolicy.parseScreen(it); text = it } }
+    /** [again]: only for a batch to go on by; the model doesn't get to see it. */
+    private suspend fun readScreen(session: String, again: Boolean = false): String =
+        run(session, "read_screen", JSONObject().apply { if (again) put("again", true) }).also { task(session).apply { screen = PhonePolicy.parseScreen(it); text = it } }
 
     private suspend fun withScreen(session: String, result: String): String {
         val screen = readScreen(session)

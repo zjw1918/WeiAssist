@@ -25,8 +25,12 @@ class PhoneActions(private val context: Context) {
     /** The screen of each task as it was at rest last, before what was done since. */
     private val lastRest = java.util.concurrent.ConcurrentHashMap<String, Look>()
 
+    /** Per session on the phone's own screen: what its model last got to see, and when (uptime). */
+    private class Seen(val at: Long, val screen: String)
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Seen>()
+
     /** A session's new run begins: what its earlier runs left in front says nothing about this one. */
-    fun runStarted(session: String) { lastFront.remove(session); lastShown.remove(session); lastRest.remove(session) }
+    fun runStarted(session: String) { seen.remove(session); lastFront.remove(session); lastShown.remove(session); lastRest.remove(session) }
 
     /**
      * [paused]: the session was paused while this action waited (the user looking at the app); the
@@ -35,8 +39,20 @@ class PhoneActions(private val context: Context) {
     suspend fun run(m: JSONObject, target: Target = Target.Main, paused: () -> Boolean = { false }): String {
         val action = m.getString("action")
         android.util.Log.d(TAG, "$action start (display ${target.displayId})")
-        if (target is Target.Main) awaitPanel(m.optString("session"), paused)?.let { return it }
-        return runAction(m, target, paused).also {
+        if (target is Target.Main) (awaitPanel(m.optString("session"), paused) ?: awaitUser(m.optString("session"), action, paused))?.let {
+            android.util.Log.d(TAG, "$action not begun: ${it.take(60)}")
+            return it
+        }
+        val start = android.os.SystemClock.uptimeMillis()
+        return runAction(m, target, paused).let {
+            val cut = target is Target.Main && "failed" in it.lineSequence().first() && (AgentAccessibilityService.instance?.touchedAt ?: 0L) >= start
+            if (cut) "$it: ${UserTouch.CUT}" else it
+        }.also {
+            if (target is Target.Main && !(m.optJSONObject("args")?.optBoolean("again") ?: false)) {
+                val session = m.optString("session")
+                if (action == "read_screen") seen[session] = Seen(start, it)
+                else if (action == "screenshot") seen.computeIfPresent(session) { _, s -> Seen(start, s.screen) }
+            }
             android.util.Log.d(TAG, "$action → ${it.lineSequence().firstOrNull()?.take(60)}")
             if (target is Target.Main) {
                 val session = m.optString("session")
@@ -69,6 +85,22 @@ class PhoneActions(private val context: Context) {
         }
         android.util.Log.d(TAG, "waited ${android.os.SystemClock.elapsedRealtime() - start} ms for the user to close the shade")
         return null
+    }
+
+    /** The user's touches go first: waits until they are done; returns why the action is not to be done, if so. See [UserTouch]. */
+    private suspend fun awaitUser(session: String, action: String, paused: () -> Boolean): String? {
+        if (action in LOOKING) return null
+        val svc = AgentAccessibilityService.instance ?: return null
+        svc.watchTouches()
+        val gen = generation.get()
+        UserTouch.await(android.os.SystemClock::uptimeMillis, { kotlinx.coroutines.delay(it) }, svc::touchedAt, svc::changedAt) {
+            if (generation.get() != gen) "stopped by the user" else if (paused()) "paused by the user before this action; do it again when you continue" else null
+        }?.let { return it }
+        // To open an app, it doesn't matter what is there now.
+        val known = seen[session]
+        if (action == "open_app" || known == null || svc.touchedAt < known.at || svc.ownAppInFront()) return null
+        // Where the screen can't be read, a touch has to do.
+        return if (svc.readScreen() == known.screen && !svc.drawsItself(0)) null else UserTouch.CHANGED
     }
 
     private suspend fun runAction(m: JSONObject, target: Target, paused: () -> Boolean): String {
@@ -500,6 +532,8 @@ class PhoneActions(private val context: Context) {
 
         /** Actions on a place on the screen, not on an element of it. */
         private val BY_PLACE = setOf("tap_at", "drag", "gesture")
+        /** What only looks, or waits: that disturbs nobody. */
+        private val LOOKING = setOf("read_screen", "read_text", "label_at", "screenshot", "settle", "watch")
         /** Actions that can open the notification shade. */
         private val OPENS_PANEL = setOf("swipe", "drag", "gesture", "press_key")
         /** How long a task waits for the user to close the shade. */
