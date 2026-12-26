@@ -69,8 +69,8 @@ The phone is in [Phase 0](#phase-0-the-phone-trial) and [Phases 1–3](#phases-1
 │ :workspace  state, link       │◀──────────▶│              rules; the only one that writes them │
 │ :terminal   draws a terminal  │  + token   │   ├─ tmux (its own server): one window per pane   │
 │                               │            │   │    ├─ wei run ─ agy, pi, codex  (Termux)      │
-│ :agent      PhoneDesk: does   │            │   │    └─ wei run ─ proot ─ claude  (Ubuntu)      │
-│   what agents ask the phone   │            │   └─ wei …     the CLI people and agents use      │
+│ :agent      PanePhone: checks │            │   │    └─ wei run ─ proot ─ claude  (Ubuntu)      │
+│   and does what agents tap    │            │   └─ wei …     the CLI people and agents use      │
 └───────────────────────────────┘            └──────────────────────────────────────────────────┘
 ```
 
@@ -258,15 +258,18 @@ Claude Code ── MCP ── wei mcp PANE ── wei serve ── WeiAssist: Pa
 - **Each agent gets the tools at launch** (`wei/agent.sh`), and its user's own settings files stay as they are: Claude Code by
   `--mcp-config`, Codex by `-c mcp_servers.phone…`, Pi by an extension, Antigravity by a folder of the pane's own (`--add-dir`).
   `wei mcp` lists no tools until the user allows them, then tells the agent to look again. How to use them is in `wei/phone.md`.
-- **To the app it is a phone session like any other,** called "For ann", and `PanePhone` is the core that runs it. So its steps are shown,
-  it has its own screen, Pause and Stop work, and every call passes the same checks and the question before Send, Pay or Delete.
-  Because those checks are in the app, Claude Code and Codex don't ask once more for each tap. Antigravity does, by its own rules.
-- **A run lasts from an agent's first call until its turn is over,** or 5 minutes without a call: then the screen is free for others.
-  Stop holds until the agent's turn has ended. What the user writes in that session goes to the agent.
+- **There is no session or chat for it.** The agent's terminal is the whole of it: a bar there says that it uses the phone, with Pause and
+  Stop, and Show where it has a screen of its own; the notification has Stop too. `PanePhone` gives each call the same checks and the
+  question before Send, Pay or Delete as WeiAssist's own assistant gets. Because those checks are in the app, Claude Code and Codex don't
+  ask once more for each tap. Antigravity does, by its own rules.
+- **A use lasts from an agent's first call until its turn is over,** or 5 minutes without a call: then the screen is free for others.
+  Stop holds until the agent's turn has ended.
 - **Tokens:** a coding agent's tool list stays short where the agent loads tools when needed (Claude Code, Pi). How to play games comes
   with the first picture only.
-- `wei ask phone "task"` is still there for what has no such tools (a script in a shell, an older agent): `PhoneDesk` gives the task to
-  WeiAssist's assistant in a phone session.
+- Until 2026-12-26 each agent had a phone session "For ann" in the user's list, and `wei ask phone "task"` gave work to WeiAssist's
+  assistant in another. The user found both needless: the terminal is enough.
+  Tried on the Realme without a model: opening an app, the bar, Pause, Resume and Stop, and no session made. Then with Claude Code
+  (Sonnet 5.6) in Hearthstone against a real player: it won on turn 7, in 11 minutes with the pack and the choice of a deck.
 
 Until 2026-12-26 asking was the only way. In a real match of Hearthstone that was too slow: a model in the pane, another one for each move,
 and what the first knew did not reach the second.
@@ -328,7 +331,13 @@ If the screen then isn't what the agent last saw, the action isn't done and the 
 Where the screen can't be read, any touch counts as a change. Touches in WeiAssist itself and on the confirmation card don't count. Tested
 on the Realme with a touch screen made by Android's `uinput` command, not with a hand.
 
-**Not tried yet:** Pi with the tools, pausing, a real game, and `gesture`, links and the new waits on a session's own (virtual) display.
+**In a real game** (that match) a touch held back a card the agent was about to play, and it got the new screen instead. Still weak: 31 of 44
+`native_steps` calls had one step, and 54 `native_wait` calls stood beside them, as a game's slow screens are not waited out.
+
+**ColorOS can still end Termux itself** when memory is short and the app is switched (2026-12-26, Hearthstone open, 1.7 GB free): all panes
+stop, and it refuses WeiAssist's start of Termux until the user opens Termux. Their conversations are kept.
+
+**Not tried yet:** Pi with the tools, and `gesture`, links, the new waits and the bar's Show on an agent's own (virtual) display.
 
 ## Security
 

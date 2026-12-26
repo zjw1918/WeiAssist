@@ -61,14 +61,11 @@ class AgentController(context: Context) {
         signedOutMessage = appContext.getString(R.string.err_agy_signed_out),
         log = { android.util.Log.d("AgyEngine", it) },
     )
-    /** The agents in the workspaces, as far as they use the phone: no engine to choose, but the core of those sessions. */
-    private val panePhone = PanePhone(
-        appContext.getString(R.string.pane_core), paneApp(), scope, Dispatchers.Main.immediate,
-        told = { pane -> appContext.getString(R.string.pane_told, workspacePane(pane)?.name ?: pane) },
-    ).also { workspaces.panePhone = it }
+    /** The agents in the workspaces use the phone themselves. */
+    val panePhone = PanePhone(paneApp(), scope, Dispatchers.Main.immediate).also { workspaces.panePhone = it }
     /** The installed AI cores; a session runs on the one it was made with. New ones use the saved default. */
-    private val cores = CoreRegistry(listOf(pi, dsh, agy, panePhone), defaultId = PiEngine.ID).also { r ->
-        context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("core", null)?.takeIf { r[it] != null && it != PanePhone.ID }?.let { r.defaultId = it }
+    private val cores = CoreRegistry(listOf(pi, dsh, agy), defaultId = PiEngine.ID).also { r ->
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("core", null)?.takeIf { r[it] != null }?.let { r.defaultId = it }
     }
     /** Sign-in, providers and the model catalog: Pi keeps them, and every core uses the model chosen there. */
     private val accounts: CoreAccounts = pi
@@ -106,26 +103,28 @@ class AgentController(context: Context) {
         return com.lanqi.weiassist.core.ToolResult(Ask.answerText(ask, answers))
     }
 
-    private fun workspacePane(id: String) = (workspaces.state.value as? Workspaces.State.On)?.now?.pane(id)
-
     /** What agents in the workspaces need to use the phone (see PanePhone). */
     private fun paneApp(): PanePhone.App = object : PanePhone.App {
-        override fun session(pane: String) = workspaces.phoneSession(pane)?.takeIf { sessions.summary(it) != null }
-        override fun pane(session: String) = workspaces.paneOf(session)
-        override fun create(pane: com.lanqi.weiassist.workspace.Pane) =
-            sessions.create(phone = true, title = appContext.getString(R.string.phone_task_title, pane.name), termux = false, core = PanePhone.ID)
-                .also { workspaces.setPhoneSession(pane.id, it) }
-        override suspend fun begin(session: String, fresh: Boolean): Boolean {
-            loaded.await()
-            if (!sessions.prepareRun(session, fresh)) return false
-            if (!busy(session)) event(session, JSONObject().put("type", "agent_start").put("session", session))
+        override fun begin(pane: String, fresh: Boolean): Boolean {
+            if (screens.acquire(pane) == null) return false
+            if (fresh) phoneTools.taskStarted(pane)
+            phone.runStarted(pane) // whether it has left WeiAssist yet starts over
             return true
         }
-        override fun busy(session: String) = sessions.live(session)?.busy == true
-        override fun paused(session: String) = sessions.isPaused(session)
-        override fun stoppedByUser(session: String) = sessions.stoppedByUser(session)
-        override fun event(session: String, m: JSONObject) = onCore(CoreEvent(PanePhone.ID, m))
-        override suspend fun tell(pane: String, text: String) = workspaces.tell(pane, text)
+        override fun end(pane: String, stopped: Boolean) {
+            val onMain = screens.target(pane) == com.lanqi.weiassist.phone.Target.Main // read before the screen is given up
+            if (stopped) { phone.cancelWaits(); screens.release(pane) } else screens.idle(pane)
+            sessions.startQueued()
+            if (onMain && !stopped) _paneLeft.tryEmit(pane)
+        }
+        override fun forget(pane: String) { phoneTools.forget(pane); screens.release(pane); sessions.startQueued() }
+        override suspend fun run(pane: com.lanqi.weiassist.workspace.Pane, name: String, args: JSONObject): com.lanqi.weiassist.core.ToolResult {
+            val tool = com.lanqi.weiassist.core.ToolNames.bare(name)
+            val ended: suspend () -> Unit = { panePhone.using.first { pane.id !in it } }
+            val no = phoneTools.check(pane.id, tool, args) { c -> confirmTap(c, pane.name, ended) }
+            if (no != null) return com.lanqi.weiassist.core.ToolResult(no, isError = true)
+            return ToolRouter.seen(phoneTools.call(pane.id, tool, args))
+        }
         override suspend fun picture(type: String, data: String, mime: String): Pair<List<JSONObject>, String> {
             // Antigravity passes only small pictures on to its model.
             val parts = if (type == "agy") kotlinx.coroutines.withContext(Dispatchers.Default) { runCatching { com.lanqi.weiassist.agy.AgyPicture.split(data) }.getOrNull() } else null
@@ -230,7 +229,7 @@ class AgentController(context: Context) {
     )
 
     init {
-        screens.isActive = { id -> sessions.summary(id)?.status?.active == true }
+        screens.isActive = { id -> sessions.summary(id)?.status?.active == true || id in panePhone.using.value }
         // Stop and Delete end the session's Termux jobs too; its files there are kept unless the user asked otherwise.
         sessions.onTaskStarted = { id -> phoneTools.taskStarted(id); creates.remove(id); allowed.removeIf { it.startsWith("$id/") } }
         sessions.onEnded = { id, deleted, files ->
@@ -279,11 +278,9 @@ class AgentController(context: Context) {
             .onFailure { android.util.Log.w("AgentController", "background result for ${j.session} not delivered", it) }
     }
 
-    init {
-        workspaces.phoneDesk = PhoneDesk(
-            scope, PhoneDesk.of(sessions) { appContext.getString(R.string.phone_task_title, it) }, workspaces::takeForPhone, workspaces::answerForPhone,
-        )
-    }
+    private val _paneLeft = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** A pane's agent is done with the phone's own screen, so another app is in front now; the service brings the terminal back. */
+    val paneLeft: kotlinx.coroutines.flow.SharedFlow<String> = _paneLeft
 
     /**
      * The commands that manage sessions (the supervisor's tools; later voice). Deleting asks the user on the
@@ -351,7 +348,7 @@ class AgentController(context: Context) {
                 )
                 summary?.phone == true -> {
                     val args = m.optJSONObject("args") ?: JSONObject()
-                    phoneTools.check(id, tool, args) { c -> confirmTap(id, c) { ok -> sessions.decided(id, tool, args, m.optString("subagent"), if (c.blind) "" else c.label, ok) } }
+                    phoneTools.check(id, tool, args) { c -> confirmTap(c, summary.title, { sessions.summaries.first { l -> l.none { it.id == id && it.status.active } } }, id) { ok -> sessions.decided(id, tool, args, m.optString("subagent"), if (c.blind) "" else c.label, ok) } }
                         ?.let { block(it, terminate = !phoneTools.mayReport(id, it)) }
                 }
                 // The supervisor may start a few sessions per request; past that it is told to ask (the run goes on).
@@ -516,25 +513,28 @@ class AgentController(context: Context) {
     private fun block(reason: String, terminate: Boolean = true) =
         JSONObject().put("block", true).put("terminate", terminate).put("reason", reason)
 
-    /** One raw action on session [id]'s screen, for [phoneTools]. Only the session holding a screen may act on it (see ScreenPool). */
+    /** One raw action on the screen of [id] (a session, or a pane: see PanePhone), for [phoneTools]. Only who holds a screen may act on it (see ScreenPool). */
     private suspend fun runPhone(id: String, action: String, args: JSONObject): String {
-        val target = sessions.screenOf(id)
+        val target = screens.target(id)
+        val pane = id in panePhone.using.value
         return when {
             target == null -> "This task has no screen any more (the shell helper stopped, or another task took it). Stop and tell the user."
             // Paused (or stopped) since the gate let this call through: hold it here too.
-            !sessions.gate(id) -> "stopped by the user"
-            else -> phone.run(JSONObject().put("session", id).put("action", action).put("args", args), target) { sessions.isPaused(id) }
+            !(if (pane) panePhone.gate(id) else sessions.gate(id)) -> "stopped by the user"
+            else -> phone.run(JSONObject().put("session", id).put("action", action).put("args", args), target) { if (pane) panePhone.isPaused(id) else sessions.isPaused(id) }
         }
     }
 
     /**
      * Ask the user to allow a tap on an irreversible button (or a blind one): on the phone's overlay card and,
-     * for a conversation from Telegram, in its chat. The first answer wins. [decided] is told the user's answer, and
+     * for a conversation from Telegram ([session]), in its chat. The first answer wins. [title]: whose tap it is;
+     * [ended] returns when nobody needs an answer any more. [decided] is told the user's answer, and
      * nothing when there was none (stopped, out of time, nobody to ask).
      */
-    private suspend fun confirmTap(id: String, c: com.lanqi.weiassist.phone.PhoneTools.Confirmation, decided: suspend (Boolean) -> Unit): Boolean {
+    private suspend fun confirmTap(
+        c: com.lanqi.weiassist.phone.PhoneTools.Confirmation, title: String, ended: suspend () -> Unit, session: String? = null, decided: suspend (Boolean) -> Unit = {},
+    ): Boolean {
         val detail = if (c.typed.isEmpty()) appContext.getString(R.string.confirm_nothing_typed) else c.typed.joinToString("\n")
-        val title = sessions.summary(id)?.title.orEmpty()
         val head = if (c.blind) appContext.getString(R.string.confirm_title_blind)
         else appContext.getString(R.string.confirm_title, c.label)
         val question = if (title.isBlank()) head else "$head\n· $title"
@@ -547,14 +547,14 @@ class AgentController(context: Context) {
                         .also { if (answered(card, it)) said.set(it) }
                 }
             },
-            if (gateway.canAsk(id)) suspend { gateway.confirm(id, "$question\n\n$detail", payment).also { if (it != null) said.set(it) } } else null,
+            if (session != null && gateway.canAsk(session)) suspend { gateway.confirm(session, "$question\n\n$detail", payment).also { if (it != null) said.set(it) } } else null,
         )
         val ok = if (asks.isEmpty()) false
         else Confirmations.first(
             asks,
             timeoutMs = if (asks.size > 1) REMOTE_CONFIRM_MS else null,
             // Stopped meanwhile: nobody needs to answer any more (the questions are withdrawn).
-            until = { sessions.summaries.first { l -> l.none { it.id == id && it.status.active } } },
+            until = ended,
             failed = { android.util.Log.w("AgentController", "could not ask the user", it) },
         )
         if (said.get() == ok) decided(ok)
@@ -624,7 +624,7 @@ class AgentController(context: Context) {
         return false
     }
 
-    private fun canAnswer(core: String) = core == PanePhone.ID || core == com.lanqi.weiassist.agy.AgyEngine.ID || mockBaseUrl != null || _state.value.hasProvider
+    private fun canAnswer(core: String) = core == com.lanqi.weiassist.agy.AgyEngine.ID || mockBaseUrl != null || _state.value.hasProvider
 
     private fun welcome(skip: Boolean) {
         _state.update { AgentReducer.skipWelcome(it, skip) }
@@ -792,9 +792,11 @@ class AgentController(context: Context) {
         sessions.stop(id)
     }
 
-    fun stopAll() {
+    /** End every session's task; the workspaces' agents only lose the phone ([panes]). */
+    fun stopAll(panes: Boolean = true) {
         phone.cancelWaits()
         sessions.stopAll()
+        if (panes) panePhone.stopAll()
     }
 
     /** The end of what background command [call] has printed so far; null if Termux has no answer. */
@@ -866,7 +868,7 @@ class AgentController(context: Context) {
     data class Engine(val id: String, val name: String)
 
     /** The installed AI cores, Pi first. */
-    val engines: List<Engine> = cores.all.filter { it.info.id != PanePhone.ID }.map { Engine(it.info.id, it.info.name) }
+    val engines: List<Engine> = cores.all.map { Engine(it.info.id, it.info.name) }
 
     /** A core's name ("Pi", "DeepSeek Harness"), or its id for one this build doesn't have. */
     fun engineName(id: String): String = cores[id]?.info?.name ?: id

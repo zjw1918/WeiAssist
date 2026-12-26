@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.AppViewModel
 import com.lanqi.weiassist.R
+import com.lanqi.weiassist.agent.PreviewHub
 import com.lanqi.weiassist.agent.Workspaces
 import com.lanqi.weiassist.workspace.Pane
 import com.lanqi.weiassist.workspace.PaneConnection
@@ -177,7 +178,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                             }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.ws_end), color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { AppIcon(R.drawable.ic_stop, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; ending = true },
+                                leadingIcon = { AppIcon(R.drawable.ic_delete, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; ending = true },
                             )
                         }
                     }
@@ -198,6 +199,8 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                 if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) { shown.forEach { one(it, Modifier.weight(1f).fillMaxHeight()) } }
                 else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) { shown.forEach { one(it, Modifier.weight(1f).fillMaxWidth()) } }
             }
+            val phoneUse by vm.phoneUse.collectAsStateWithLifecycle()
+            phoneUse[id]?.let { PhoneBar(vm, id, it.paused) }
             if (pane != null && pane.queued > 0) Text(
                 pluralStringResource(R.plurals.ws_queued, pane.queued, pane.queued) + " " + stringResource(
                     when {
@@ -305,6 +308,29 @@ private fun PaneBox(vm: AppViewModel, p: Pane, terminals: MutableMap<String, Pan
             PaneBadge(p, Modifier.weight(1f))
             TextButton(onClick = { scope.launch { workspaces.close(p.id) } }) { Text(stringResource(R.string.ws_remove)) }
             TextButton(onClick = { scope.launch { workspaces.again(p.id) } }) { Text(stringResource(R.string.ws_again)) }
+        }
+    }
+}
+
+/** The agent uses the phone: hold it, take the phone from it, and watch it where it has a screen of its own. */
+@Composable
+private fun PhoneBar(vm: AppViewModel, pane: String, paused: Boolean) {
+    val c = MaterialTheme.colorScheme
+    val displays by vm.displays.collectAsStateWithLifecycle()
+    val display = displays[pane]
+    var watching by rememberSaveable(pane) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(c.secondaryContainer).padding(start = 16.dp, end = 4.dp)) {
+        if (display != null && watching) LivePreview(
+            vm, display, PreviewHub.Purpose.Page, Modifier.padding(top = 8.dp).height(240.dp).align(Alignment.CenterHorizontally), stringResource(R.string.ws_phone_using),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(if (paused) R.string.ws_phone_paused else R.string.ws_phone_using), Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall, color = c.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (display != null) TextButton(onClick = { watching = !watching }) { Text(stringResource(if (watching) R.string.hide else R.string.show)) }
+            TextButton(onClick = { vm.pausePhone(pane, !paused) }) { Text(stringResource(if (paused) R.string.resume else R.string.pause)) }
+            TextButton(onClick = { vm.stopPhone(pane) }) { Text(stringResource(R.string.stop), color = c.error) }
         }
     }
 }

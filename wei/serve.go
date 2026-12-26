@@ -39,7 +39,6 @@ type server struct {
 	workspaces  []*Workspace
 	messages    []*Message
 	lastMessage int
-	phones      int               // apps connected that take what agents ask the phone
 	phoneLink   *phoneLink        // the app's connection for the phone's tools (phone.go)
 	phoneTools  json.RawMessage   // those tools, as the app last gave them
 	runs        map[string]int    // the `wei run` connections of each pane
@@ -183,7 +182,7 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.mu.Unlock()
 		_ = send(c, a)
 	case "events":
-		s.events(c, q.Phone)
+		s.events(c)
 	case "new":
 		id, err := s.open(q)
 		s.say(c, Answer{Pane: id}, err)
@@ -212,8 +211,6 @@ func (s *server) handle(c net.Conn, needToken bool) {
 		s.phoneToolList(c, r, q)
 	case "phone-call":
 		s.phoneDo(c, r, q)
-	case "phone-take", "phone-answer":
-		s.say(c, Answer{}, s.phoneDid(q))
 	case "reply":
 		s.say(c, Answer{}, s.withPane(q.From, q.From, func(p *Pane) error { return s.reply(p, q.Text) }))
 	case "type":
@@ -295,7 +292,7 @@ func (s *server) snapshot() Answer { // locked
 	for _, m := range s.messages {
 		a.Messages = append(a.Messages, m.short())
 	}
-	a.Agents, a.Phone = installed(), s.phones > 0
+	a.Agents = installed()
 	return a
 }
 
@@ -673,13 +670,6 @@ func (s *server) withPane(from, name string, do func(*Pane) error) error {
 func (s *server) ask(c net.Conn, r *bufio.Reader, q Request) {
 	s.mu.Lock()
 	to, from := s.lookup(q.Pane, q.From), s.find(q.From)
-	if to == nil && q.Pane == phone.ID {
-		if to = phone; from == nil || s.phones == 0 {
-			s.mu.Unlock()
-			s.say(c, Answer{}, errors.New("the phone's apps can't be used now: the user can allow it in WeiAssist → Settings → Agent workspaces, and WeiAssist has to be open"))
-			return
-		}
-	}
 	if to == nil || q.From != "" && from == nil {
 		s.mu.Unlock()
 		s.say(c, Answer{}, errNoPane)
@@ -731,8 +721,6 @@ func (s *server) whyQueued(to *Pane) string { // locked
 	switch {
 	case to.Asleep || to.Waking:
 		return fmt.Sprintf("%s was asleep and is waking up; your message is delivered in a moment.", to.Name)
-	case to == phone:
-		return "The phone's assistant gets it in a moment."
 	case to.draft > 0:
 		return fmt.Sprintf("The user is typing to %s; your message is delivered after that.", to.Name)
 	case to.inMenu():
@@ -795,7 +783,7 @@ func (s *server) freeName(name, kind string) string { // locked
 		name = kind
 	}
 	taken := func(n string) bool {
-		return n == phone.Name || slices.ContainsFunc(s.panes, func(p *Pane) bool { return p.Name == n })
+		return slices.ContainsFunc(s.panes, func(p *Pane) bool { return p.Name == n })
 	}
 	n := name
 	for i := 2; taken(n); i++ {
@@ -853,19 +841,12 @@ func (s *server) stop() {
 }
 
 // events sends the whole list, now and after every change.
-func (s *server) events(c net.Conn, phone bool) {
+func (s *server) events(c net.Conn) {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
 	s.subs[ch] = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.subs, ch); s.mu.Unlock() }()
-	if phone {
-		s.mu.Lock()
-		s.phones++
-		s.tell()
-		s.mu.Unlock()
-		defer func() { s.mu.Lock(); s.phones--; s.tell(); s.mu.Unlock() }()
-	}
 	gone := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, c); close(gone) }()
 	for {

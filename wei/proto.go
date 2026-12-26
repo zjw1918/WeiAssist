@@ -36,10 +36,8 @@ type Request struct {
 	Wait      int      `json:"wait,omitempty"`  // seconds
 	Until     []string `json:"until,omitempty"` // states to wait for
 	Resume    []string `json:"resume,omitempty"`
-	Phone     bool     `json:"phone,omitempty"`   // with "events": this app takes what agents ask the phone
-	Message   int      `json:"message,omitempty"` // one of those
-	On        bool     `json:"on,omitempty"`      // with "awake"
-	Files     bool     `json:"files,omitempty"`   // with "workspace-close": delete its folder too
+	On        bool     `json:"on,omitempty"`    // with "awake"
+	Files     bool     `json:"files,omitempty"` // with "workspace-close": delete its folder too
 
 	Tools json.RawMessage `json:"tools,omitempty"` // with "phone-serve": the phone's tools, as MCP lists them
 	Args  json.RawMessage `json:"args,omitempty"`  // with "phone-call": for the tool called Name
@@ -114,7 +112,6 @@ type Answer struct {
 	Workspaces []Workspace     `json:"workspaces,omitempty"`
 	Panes      []Pane          `json:"panes"`
 	Messages   []Message       `json:"messages,omitempty"`
-	Phone      bool            `json:"phone,omitempty"`  // agents can ask the phone
 	Agents     map[string]bool `json:"agents,omitempty"` // the kinds there are, and whether each is installed
 	Tools      json.RawMessage `json:"tools,omitempty"`  // to "phone-tools"
 	Result     json.RawMessage `json:"result,omitempty"` // to "phone-call": MCP's tools/call result

@@ -650,7 +650,7 @@
     <string name="ws_enable">智能体工作区</string>
     <string name="ws_enable_hint">在 Termux 中并排运行多个编程智能体和 Shell，每个都有自己的终端，并显示在单独的标签页中。</string>
     <string name="ws_phone">允许智能体使用手机</string>
-    <string name="ws_phone_hint">它们会直接打开并操作手机上的应用。你可以在会话中查看、暂停和停止；发送、付款或删除前仍会先问你。</string>
+    <string name="ws_phone_hint">它们会直接打开并操作手机上的应用。你可以在它的终端里查看、暂停和停止；发送、付款或删除前仍会先问你。</string>
     <string name="ws_end_with_app">随小维助手一起结束</string>
     <string name="ws_end_with_app_hint">关闭时：退出小维助手后它们继续运行。</string>
     <string name="ws_trust_note">它们都以 Termux 的身份运行，因此彼此能读取对方的文件和登录信息。</string>
@@ -658,6 +658,8 @@
     <string name="ws_new">新建智能体或 Shell</string>
     <string name="ws_new_in">添加到 %1$s</string>
     <string name="ws_messages">智能体之间的消息</string>
+    <string name="ws_phone_using">正在使用手机</string>
+    <string name="ws_phone_paused">已暂停使用手机</string>
     <string name="ws_messages_of">%1$s 的消息</string>
     <string name="ws_no_messages">还没有消息。让一个智能体按名字联系另一个即可，例如“请 bob 审查一下”。</string>
     <string name="ws_none_here">这里没有正在运行的终端。</string>
@@ -736,9 +738,9 @@
     <string name="ws_exited">已结束（%1$d）</string>
     <string name="ws_stop_title">结束所有终端？</string>
     <string name="ws_stop_text">其中的智能体和程序会立即停止，即使任务还没完成。文件会保留。</string>
-    <string name="ws_end">结束</string>
-    <string name="ws_end_title">结束 %1$s？</string>
-    <string name="ws_end_text">其中运行的程序会立即停止。文件会保留。</string>
+    <string name="ws_end">删除</string>
+    <string name="ws_end_title">删除 %1$s？</string>
+    <string name="ws_end_text">其中运行的程序会立即停止，并从列表中移除。文件会保留。</string>
     <string name="ws_connecting">正在连接…</string>
     <string name="ws_message">消息</string>
     <string name="ws_key_message">消息</string>

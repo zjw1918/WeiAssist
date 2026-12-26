@@ -60,30 +60,17 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     val phone: StateFlow<Boolean> = _phone.asStateFlow()
     fun setPhone(on: Boolean) { prefs.edit().putBoolean(KEY_PHONE, on).apply(); _phone.value = on }
 
-    /** Does what they ask; set by the owner. */
-    var phoneDesk: PhoneDesk? = null
-    internal suspend fun takeForPhone(message: Int) = request(JSONObject().put("op", "phone-take").put("message", message)).isSuccess
-    internal suspend fun answerForPhone(message: Int, text: String) { request(JSONObject().put("op", "phone-answer").put("message", message).put("text", text)) }
-
     /** Does what they do themselves with the phone's tools; set by the owner. */
     var panePhone: PanePhone? = null
-    /** Which phone session belongs to which pane, over restarts of the app. */
-    fun phoneSession(pane: String): String? = prefs.getString("$KEY_SESSION$pane", null)
-    fun setPhoneSession(pane: String, session: String) = prefs.edit().putString("$KEY_SESSION$pane", session).apply()
-    fun paneOf(session: String): String? = prefs.all.entries.firstOrNull { it.key.startsWith(KEY_SESSION) && it.value == session }?.key?.removePrefix(KEY_SESSION)
-    /** The user writes to a pane's agent from elsewhere in the app; wei gives it the message when it can take one. */
-    suspend fun tell(pane: String, text: String) { request(JSONObject().put("op", "send").put("pane", pane).put("text", text)).getOrThrow() }
 
     /** wei's state for as long as it is connected; [Wei.watch] ends with an IOException. */
     private suspend fun watch(a: WeiAddress) = _phone.collectLatest { on ->
         try {
             coroutineScope {
                 if (on) launch { panePhone?.let { p -> Wei.servePhone(a, PanePhone.tools()) { pane, name, args -> use(p, pane, name, args) } } }
-                Wei.watch(a, phone = on).collect { now ->
+                Wei.watch(a).collect { now ->
                     _state.value = State.On(now)
                     withContext(Dispatchers.Main) { panePhone?.onPanes(now.panes) }
-                    forgetSessions(now)
-                    if (on) phoneDesk?.onMessages(now.messages)
                 }
             }
         } finally {
@@ -100,11 +87,6 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
             Log.w(TAG, "$name for $pane failed", e)
             PanePhone.text(e.message ?: e.javaClass.simpleName, isError = true)
         }
-    }
-
-    private fun forgetSessions(now: Snapshot) {
-        val over = prefs.all.keys.filter { it.startsWith(KEY_SESSION) && now.pane(it.removePrefix(KEY_SESSION)) == null }
-        if (over.isNotEmpty()) prefs.edit().apply { over.forEach(::remove) }.apply()
     }
 
     private val version: String by lazy { app.assets.open("wei/version").bufferedReader().use { it.readText().trim() } }
@@ -287,7 +269,6 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         private const val TAG = "Workspaces"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PHONE = "phone"
-        private const val KEY_SESSION = "phone_session_"
         private const val KEY_END_WITH_APP = "end_with_app"
         private const val DIR = "\${HOME}/.weiassist-os"
         private const val NOT_THERE = 10

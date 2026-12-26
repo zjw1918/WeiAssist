@@ -54,7 +54,8 @@ class AgentService : Service() {
         // The shell helper (for virtual displays): start it if it was set up and isn't running (e.g. after a reboot).
         com.lanqi.weiassist.shell.ShellBackend.get(this).autoStart()
         scope.launch {
-            kotlinx.coroutines.flow.combine(controller.state, controller.sessions.summaries, controller.gateway.state, controller.backgroundJobs.jobs, controller.workspaces.state, ::work)
+            val busy = kotlinx.coroutines.flow.combine(controller.sessions.summaries, controller.panePhone.using) { _, _ -> }
+            kotlinx.coroutines.flow.combine(controller.state, busy, controller.gateway.state, controller.backgroundJobs.jobs, controller.workspaces.state) { _, _, _, _, _ -> work() }
                 .distinctUntilChanged()
                 .collect(::onWork)
         }
@@ -67,16 +68,17 @@ class AgentService : Service() {
             controller.sessions.finished.collect { f ->
                 launch {
                     // It drove the phone's own screen: the last app it used is in front. Come back to its answer.
-                    if (f.onMainScreen && !appVisible() && returnToApp(f.id)) {
+                    if (f.onMainScreen && !appVisible() && returnTo(openApp(f.id))) {
                         kotlinx.coroutines.delay(RETURN_CHECK_MS)
                         if (appVisible()) return@launch
                         Log.i(TAG, "could not come back to the front (blocked?): notifying instead")
                     }
-                    // (An agent in a workspace: its terminal says what came of it, and that is told already, see onPane.)
-                    if ((clients == 0 || !appVisible()) && controller.sessions.summary(f.id)?.core != PanePhone.ID) notifyFinished(f.id)
+                    if (clients == 0 || !appVisible()) notifyFinished(f.id)
                 }
             }
         }
+        // Its terminal says what came of it; when it has finished, that is told already (see onPane).
+        scope.launch { controller.paneLeft.collect { if (!appVisible()) returnTo(openApp().putExtra(EXTRA_PANE, it)) } }
     }
 
     /**
@@ -134,17 +136,21 @@ class AgentService : Service() {
         if (allowed && nm.areNotificationsEnabled()) nm.notify(tag, NOTIFICATION_PANE, n)
     }
 
-    private fun work(s: AgentState, list: List<SessionSummary>, g: Gateway.State, jobs: List<BackgroundJob>, w: Workspaces.State): Work {
-        val active = list.filter { it.status.active }
+    private fun work(): Work {
+        val s = controller.state.value
+        val g = controller.gateway.state.value
+        val jobs = controller.backgroundJobs.jobs.value
+        val active = controller.sessions.summaries.value.filter { it.status.active }
+        val phone = controller.panePhone.using.value.values // its Stop is theirs too
         // A session whose command goes on in the background is work too: the command's result must find the app alive.
         val waiting = jobs.map { it.session }.distinct().count { id -> active.none { it.id == id } }
-        return Work(active.size + waiting, s.signingInWithBrowser, active.singleOrNull()?.title, g.bot.takeIf { g.listening },
+        return Work(active.size + waiting + phone.size, s.signingInWithBrowser, (active.map { it.title } + phone.map { it.name }).singleOrNull(), g.bot.takeIf { g.listening },
             // One that asks counts too: its answer is what sets it going again.
-            (w as? Workspaces.State.On)?.now?.panes.orEmpty().count { it.need == Pane.Need.Working || it.need == Pane.Need.You })
+            (controller.workspaces.state.value as? Workspaces.State.On)?.now?.panes.orEmpty().count { it.need == Pane.Need.Working || it.need == Pane.Need.You })
     }
 
     /**
-     * [running] = sessions with work (running, queued or paused); [task] names it when there is one.
+     * [running] = sessions with work (running, queued or paused), and agents of the workspaces that use the phone; [task] names it when there is one.
      * [panes]: agents at work in the workspaces, which don't end with this app; it stays to say when one needs the user.
      * [listening]: the Telegram bot (its @username) that messages may come to at any time.
      */
@@ -175,7 +181,7 @@ class AgentService : Service() {
         when (intent?.action) {
             ACTION_STOP -> controller.stopAll()
             else -> {
-                val w = work(controller.state.value, controller.sessions.summaries.value, controller.gateway.state.value, controller.backgroundJobs.jobs.value, controller.workspaces.state.value)
+                val w = work()
                 // startForegroundService() promises startForeground(); keep it even if the work just ended.
                 goForeground(w)
                 if (!w.active) onWork(w)
@@ -199,14 +205,11 @@ class AgentService : Service() {
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
 
     /**
-     * Brings the app to the front at the session's page. Allowed from the background because the app's
+     * Brings the app to the front at a session's page, or an agent's terminal. Allowed from the background because the app's
      * accessibility service is bound by the system (Android's exemption for background activity starts);
      * some phones still block it, so the caller checks and falls back to the notification.
      */
-    private fun returnToApp(session: String): Boolean = runCatching {
-        // An agent in a workspace answers in its terminal.
-        val pane = if (controller.sessions.summary(session)?.core == PanePhone.ID) controller.workspaces.paneOf(session) else null
-        val to = if (pane != null) openApp().putExtra(EXTRA_PANE, pane) else openApp(session)
+    private fun returnTo(to: Intent): Boolean = runCatching {
         startActivity(to.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }.onFailure { Log.w(TAG, "could not come back to the front: $it") }.isSuccess
 

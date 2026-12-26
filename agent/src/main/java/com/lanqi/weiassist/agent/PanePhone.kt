@@ -1,20 +1,18 @@
 package com.lanqi.weiassist.agent
 
-import com.lanqi.weiassist.core.AgentCore
-import com.lanqi.weiassist.core.CoreCapabilities
-import com.lanqi.weiassist.core.CoreInfo
-import com.lanqi.weiassist.core.SessionConfig
-import com.lanqi.weiassist.core.ToolHost
 import com.lanqi.weiassist.core.ToolNames
+import com.lanqi.weiassist.core.ToolResult
 import com.lanqi.weiassist.core.ToolSpec
-import com.lanqi.weiassist.core.UserInput
 import com.lanqi.weiassist.workspace.Pane
 import com.lanqi.weiassist.workspace.PaneState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,62 +23,53 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * The phone's tools for the agents in the workspaces (docs/AGENT_OS.md): Claude Code, Codex… operate the phone themselves,
- * with no model of WeiAssist's in between. Their calls come over wei ([call]).
+ * with no model of WeiAssist's in between. Their calls come over wei ([call]). There is no session and no chat for it: the
+ * agent's terminal tells what it does, and has Pause and Stop.
  *
- * To the rest of the app an agent that uses the phone is a phone session like any other, and this is the core that runs it: so
- * its steps are shown, it has a screen of its own, Pause and Stop work, and each call passes the same checks and the question
- * before Send, Pay or Delete. A run lasts from an agent's first call until its turn is over.
- *
- * State is touched on [main] only.
+ * A pane's id stands where a session's id does for the parts both use: the screens, the checks before Send, Pay or Delete,
+ * the actions. A use lasts from an agent's first call until its turn is over. State is changed on [main] only.
  */
 class PanePhone(
-    name: String,
     private val app: App,
     private val scope: CoroutineScope,
     private val main: CoroutineContext,
-    /** What the user reads when they wrote to an agent in its phone session. */
-    private val told: (agent: String) -> String,
     private val idleMs: Long = IDLE_MS,
-) : AgentCore {
+) {
     /** What it needs of the app; called on [main]. */
     interface App {
-        /** The session of pane [pane], if there still is one. */
-        fun session(pane: String): String?
-        fun pane(session: String): String?
-        fun create(pane: Pane): String
-        /** Start a run in [session], [fresh] when it is a new turn of the agent's; false when no screen is free. */
-        suspend fun begin(session: String, fresh: Boolean): Boolean
-        fun busy(session: String): Boolean
-        fun paused(session: String): Boolean
-        fun stoppedByUser(session: String): Boolean
-        fun event(session: String, m: JSONObject)
-        /** Give the agent in [pane] the user's message; fails with why it can't be. */
-        suspend fun tell(pane: String, text: String)
+        /** Give [pane] a screen, or keep the one it has; [fresh] when it is a new turn of the agent's. False when none is free. */
+        fun begin(pane: String, fresh: Boolean): Boolean
+        /** [pane] no longer uses the phone; [stopped] by the user. */
+        fun end(pane: String, stopped: Boolean)
+        /** [pane] is gone: nothing of it is kept. */
+        fun forget(pane: String)
+        /** Check call [name] of [pane]'s agent, asking the user if need be, and do it. */
+        suspend fun run(pane: Pane, name: String, args: JSONObject): ToolResult
         /** The picture (base64 JPEG) of a tool's result, as MCP content for an agent of kind [type], and a note on it. */
         suspend fun picture(type: String, data: String, mime: String): Pair<List<JSONObject>, String>
     }
 
-    override val info = CoreInfo(ID, name, CoreCapabilities(streaming = false, thinkingLevels = false, images = false))
-    /** Unused: what happens in a run is told to [App.event] at once, so that a call finds it done. */
-    override val events: SharedFlow<JSONObject> = MutableSharedFlow()
-    private var host: ToolHost? = null
-    override fun bind(host: ToolHost) { this.host = host }
+    /** An agent uses the phone now. */
+    data class Use(val name: String, val paused: Boolean = false)
+
+    private val _using = MutableStateFlow<Map<String, Use>>(emptyMap())
+    /** Who uses the phone now, by pane. */
+    val using: StateFlow<Map<String, Use>> = _using.asStateFlow()
 
     private class Agent {
         /** One call at a time: there is one screen. */
         val lock = Mutex()
         var calls = 0
-        /** Its turn has ended since its last run began: the next call is new work, which the user may have asked for. */
+        /** Its turn has ended since its last use began: the next call is new work, which the user may have asked for. */
         var rested = true
-        /** It has been told in this run how to play games. */
+        /** The user stopped it: that holds until the agent's turn is over, it can't just go on with its next call. */
+        var stopped = false
+        /** It has been told in this use how to play games. */
         var guided = false
-        /** It has had a session: if that is gone, the user deleted it. */
-        var known = false
         var timer: Job? = null
     }
 
     private val agents = HashMap<String, Agent>()
-    private var count = 0
 
     /** Run tool [name] for the agent in [pane]: MCP's tools/call result. */
     suspend fun call(pane: Pane, name: String, args: JSONObject): JSONObject = withContext(main) {
@@ -93,7 +82,7 @@ class PanePhone(
             a.calls--
             // An agent can turn to other work for hours in the same turn: it must not keep the screen from others meanwhile.
             a.timer = scope.launch(main) {
-                do delay(idleMs) while (app.session(pane.id)?.let(app::paused) == true) // held by the user, not idle
+                do delay(idleMs) while (_using.value[pane.id]?.paused == true) // held by the user, not idle
                 if (a.calls == 0) end(pane.id)
             }
         }
@@ -101,37 +90,40 @@ class PanePhone(
 
     private suspend fun checked(pane: Pane, a: Agent, name: String, args: JSONObject): JSONObject {
         if (TOOLS.none { it.name == name }) return text("There is no tool $name.", isError = true)
-        val old = app.session(pane.id)
-        // Stop, or deleting the session, holds until the agent's turn is over: it can't just go on with its next call.
-        if (!a.rested && (if (old == null) a.known else app.stoppedByUser(old))) return text(STOPPED, isError = true)
-        val s = old ?: app.create(pane)
-        a.known = true
-        if (!app.busy(s) || a.rested) {
-            if (!app.begin(s, fresh = a.rested)) return text(NO_SCREEN, isError = true)
-            a.rested = false
-            a.guided = false
+        if (a.stopped && !a.rested) return text(STOPPED, isError = true)
+        if (a.rested || pane.id !in _using.value) {
+            if (!app.begin(pane.id, fresh = a.rested)) return text(NO_SCREEN, isError = true)
+            _using.update { it + (pane.id to Use(pane.name)) }
+            a.rested = false; a.stopped = false; a.guided = false
         }
-        val call = "pane-${++count}"
-        val request = JSONObject().put("session", s).put("call", call)
-        app.event(s, event("tool_start", s).put("tool", name).put("args", args))
-        var r: JSONObject? = null
-        try {
-            val no = host!!.call("before_tool", JSONObject(request.toString()).put("tool", name).put("args", args)) as? JSONObject
-            r = if (no != null) JSONObject().put("text", no.optString("reason", "Blocked by the app.")).put("isError", true)
-            else host!!.call("tool", request.put("name", name).put("args", args)) as? JSONObject
-            if (app.stoppedByUser(s)) r = JSONObject().put("text", STOPPED).put("isError", true)
-        } finally {
-            val output = r?.optString("text") ?: ""
-            app.event(s, event("tool_end", s).put("tool", name).put("isError", r?.optBoolean("isError") ?: true).put("output", output))
-        }
-        val result = r ?: return text("No result.", isError = true)
-        val image = result.optJSONObject("image") ?: return text(result.optString("text"), result.optBoolean("isError"))
-        val (parts, note) = app.picture(pane.type, image.optString("data"), image.optString("mimeType"))
+        if (!gate(pane.id)) return text(STOPPED, isError = true)
+        val r = app.run(pane, name, args)
+        if (a.stopped) return text(STOPPED, isError = true)
+        val image = r.image ?: return text(r.text, r.isError)
+        val (parts, note) = app.picture(pane.type, image, r.imageType)
         // How to play, once it matters: a screen that could only be given as a picture. A coding agent rarely needs it.
         val guide = if (a.guided || ToolNames.bare(name) == "screenshot") "" else "\n\n${Prompts.text("games")}".also { a.guided = true }
-        val said = result.optString("text") + (if (note.isEmpty()) "" else "\n$note") + guide
-        return text(said, result.optBoolean("isError")).also { o -> parts.forEach(o.getJSONArray("content")::put) }
+        val said = r.text + (if (note.isEmpty()) "" else "\n$note") + guide
+        return text(said, r.isError).also { o -> parts.forEach(o.getJSONArray("content")::put) }
     }
+
+    /** Before each action: waits while the user holds [pane]'s agent. False when it doesn't use the phone (any more). */
+    suspend fun gate(pane: String): Boolean = _using.first { it[pane]?.paused != true }.containsKey(pane)
+
+    fun isPaused(pane: String) = _using.value[pane]?.paused == true
+
+    /** Hold [pane]'s agent before its next action (what it is doing now finishes), or let it go on. */
+    fun pause(pane: String, on: Boolean) = _using.update { all -> all[pane]?.let { all + (pane to it.copy(paused = on)) } ?: all }
+
+    /** The user takes the phone from [pane]'s agent, until its next turn. */
+    fun stop(pane: String) {
+        if (pane !in _using.value) return
+        agents[pane]?.stopped = true
+        _using.update { it - pane }
+        app.end(pane, stopped = true)
+    }
+
+    fun stopAll() = _using.value.keys.forEach(::stop)
 
     /** wei's panes, after each change. An agent whose turn is over is done with the phone too. */
     fun onPanes(panes: List<Pane>) {
@@ -141,49 +133,21 @@ class PanePhone(
             if (p != null && !p.exited && !p.stopped && !p.asleep && (p.state == PaneState.Working || p.state == PaneState.Blocked)) return@forEach
             a.rested = true
             // One that doesn't say what it is doing: only time tells.
-            if (p?.state != PaneState.Unknown && a.calls == 0) end(id)
-            if (p == null) { a.timer?.cancel(); agents.remove(id) }
+            if (p?.state != PaneState.Unknown && (a.calls == 0 || p == null)) end(id)
+            if (p == null) { a.timer?.cancel(); agents.remove(id); app.forget(id) }
         }
     }
 
     /** wei can't be reached any more, or the user no longer lets agents use the phone. */
-    fun endAll() = agents.keys.toList().forEach(::end)
+    fun endAll() = _using.value.keys.forEach(::end)
 
     private fun end(pane: String) {
-        val s = app.session(pane) ?: return
-        if (app.busy(s)) app.event(s, event("idle", s))
+        if (pane !in _using.value) return
+        _using.update { it - pane }
+        app.end(pane, stopped = false)
     }
-
-    private fun event(type: String, session: String) = JSONObject().put("type", type).put("session", session)
-
-    // ---- as the core of these sessions: there is no model here, so what the user writes goes to the agent itself ----
-
-    override suspend fun start(): JSONObject = JSONObject()
-    override suspend fun configure(session: String, config: SessionConfig) = Unit
-
-    override suspend fun prompt(session: String, input: UserInput) = withContext(main) {
-        val name = pass(session, input)
-        app.event(session, event("assistant_end", session).put("text", told(name)))
-        app.event(session, event("idle", session))
-    }
-
-    override suspend fun steer(session: String, input: UserInput) = withContext(main) {
-        pass(session, input)
-        app.event(session, event("message_end", session).put("role", "user").put("text", input.text))
-    }
-
-    private suspend fun pass(session: String, input: UserInput): String {
-        val pane = app.pane(session) ?: throw IllegalStateException(GONE)
-        app.tell(pane, input.text)
-        return pane
-    }
-
-    override suspend fun abort(session: String) = Unit // each call asks whether it was stopped
-    override suspend fun dispose(session: String) = Unit
-    override fun destroy() = Unit
 
     companion object {
-        const val ID = "pane"
         /** Without a call for this long an agent gives its screen up. Its apps stay a while longer (see DisplayScreenPool). */
         const val IDLE_MS = 5 * 60_000L
         const val GONE = "This agent has ended."

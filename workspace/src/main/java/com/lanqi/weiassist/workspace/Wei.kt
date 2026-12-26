@@ -33,8 +33,6 @@ class WeiException(message: String) : IOException(message)
 object Wei {
     /** The revision of wei's API this app speaks. */
     const val REVISION = 5
-    /** Whom agents ask for something in the phone's apps: [Message.to] of such a question. */
-    const val PHONE = "phone"
     private const val CONNECT_MS = 2_000
     private const val ANSWER_MS = 20_000
     private const val MAX_LINE = 4 shl 20
@@ -72,9 +70,9 @@ object Wei {
         s.use { answer(input) }
     }
 
-    /** Everything, now and after each change. [phone]: this app takes what agents ask the phone ([PHONE]) meanwhile. Fails with an [IOException] when the connection ends. */
-    fun watch(address: WeiAddress, phone: Boolean = false): Flow<Snapshot> = callbackFlow {
-        val (s, input) = open(address, JSONObject().put("op", "events").put("phone", phone))
+    /** Everything, now and after each change. Fails with an [IOException] when the connection ends. */
+    fun watch(address: WeiAddress): Flow<Snapshot> = callbackFlow {
+        val (s, input) = open(address, JSONObject().put("op", "events"))
         s.soTimeout = 0
         thread(name = "wei-events", isDaemon = true) {
             try {

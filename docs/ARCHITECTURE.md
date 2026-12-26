@@ -112,8 +112,9 @@ turns a core's features off because another core lacks them. The contract is in 
   action repeated without effect (10 times; 25 where the screen can't be read), and stops a task after 500 actions; the
   model then reports. A core only declares the tools to its model, and may prune old screens from its context
   (they follow `PhonePolicy.SCREEN_NOW`).
-- **`PanePhone`** (`:agent`): the core of the sessions in which an agent of the workspaces uses the phone. It has no model: the
-  agent's calls come over `wei` and go through the same `before_tool` and `tool` (docs/AGENT_OS.md). It can't be chosen as an engine.
+- **`PanePhone`** (`:agent`): how the agents in the workspaces use the phone. It is no core and has no session: a pane's id stands where a
+  session's does for the screens, the checks before Send, Pay or Delete, and the actions, and the agent's terminal has Pause and Stop.
+  See [Agent workspaces](AGENT_OS.md#using-the-phone-phase-4).
 - **`CoreAccounts`:** sign-in, providers and the model catalog, for a core that keeps them (Pi). There is one
   accounts core; other cores use the model chosen there.
 - **`CoreRegistry`:** the installed cores, and the default for new sessions. Each session records its core

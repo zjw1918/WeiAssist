@@ -1,6 +1,8 @@
 package com.lanqi.weiassist.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +43,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -137,8 +140,11 @@ fun WorkspacesTab(vm: AppViewModel) {
                                 Text(stringResource(R.string.ws_none_here), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
                             }
                             tabs.flatten().forEachIndexed { i, p ->
-                                if (i > 0) GroupDivider()
-                                PaneRow(p, s.now) { vm.openPane.value = p.id }
+                                // By pane: its open menu or question must not pass to another one when the list changes.
+                                key(p.id) {
+                                    if (i > 0) GroupDivider()
+                                    PaneRow(vm, p, s.now) { vm.openPane.value = p.id }
+                                }
                             }
                         }
                     }
@@ -268,34 +274,55 @@ private fun Note(title: String, text: String, modifier: Modifier, action: (@Comp
     }
 }
 
-/** Two lines at most: who it is and its state, then its own message, or else the last one between it and another agent. */
+/**
+ * Two lines at most: who it is and its state, then its own message, or else the last one between it and another agent.
+ * Tap to open; long-press to rename or delete (opening one that sleeps would wake it).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PaneRow(p: Pane, now: Snapshot, onOpen: () -> Unit) {
+private fun PaneRow(vm: AppViewModel, p: Pane, now: Snapshot, onOpen: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     val last = if (p.isAgent) now.lastMessage(p.id)?.takeIf { it.from.isNotEmpty() } else null
     val c = MaterialTheme.colorScheme
     val about = listOfNotNull(kindName(p.type), now.pane(p.parent)?.let { stringResource(R.string.ws_started_by, it.name) }).joinToString(" · ")
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        AppIcon(if (p.isAgent) R.drawable.ic_sparkle else R.drawable.ic_terminal, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // One text, so that a narrow screen cuts what it is before its name.
-                Text(
-                    buildAnnotatedString {
-                        withStyle(MaterialTheme.typography.titleSmall.toSpanStyle()) { append(p.name) }
-                        withStyle(MaterialTheme.typography.bodySmall.toSpanStyle().copy(color = c.onSurfaceVariant)) { append("  $about") }
-                    },
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    Box {
+        Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = stringResource(R.string.more), onLongClick = { menu = true }, onClick = onOpen).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(if (p.isAgent) R.drawable.ic_sparkle else R.drawable.ic_terminal, null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // One text, so that a narrow screen cuts what it is before its name.
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(MaterialTheme.typography.titleSmall.toSpanStyle()) { append(p.name) }
+                            withStyle(MaterialTheme.typography.bodySmall.toSpanStyle().copy(color = c.onSurfaceVariant)) { append("  $about") }
+                        },
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    PaneBadge(p, Modifier.padding(start = 8.dp))
+                }
+                val line = p.msg.ifEmpty { last?.let { "${it.fromName} → ${it.toName}: ${it.text.lineSequence().first()}" }.orEmpty() }
+                // What it asks of the user may take a second line.
+                if (line.isNotEmpty()) Text(
+                    line, style = MaterialTheme.typography.bodySmall, color = if (p.msg.isNotEmpty()) c.onSurface else c.onSurfaceVariant,
+                    maxLines = if (p.need == Pane.Need.You) 2 else 1, overflow = TextOverflow.Ellipsis,
                 )
-                PaneBadge(p, Modifier.padding(start = 8.dp))
             }
-            val line = p.msg.ifEmpty { last?.let { "${it.fromName} → ${it.toName}: ${it.text.lineSequence().first()}" }.orEmpty() }
-            // What it asks of the user may take a second line.
-            if (line.isNotEmpty()) Text(
-                line, style = MaterialTheme.typography.bodySmall, color = if (p.msg.isNotEmpty()) c.onSurface else c.onSurfaceVariant,
-                maxLines = if (p.need == Pane.Need.You) 2 else 1, overflow = TextOverflow.Ellipsis,
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { AppIcon(R.drawable.ic_edit, null) }, onClick = { menu = false; renaming = true })
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.ws_end), color = c.error) },
+                leadingIcon = { AppIcon(R.drawable.ic_delete, null, tint = c.error) }, onClick = { menu = false; deleting = true },
             )
         }
+    }
+    if (renaming) NameDialog(p.name, { renaming = false }) { scope.launch { vm.workspaces?.rename(p.id, it) } }
+    if (deleting) ConfirmDialog(stringResource(R.string.ws_end_title, p.name), stringResource(R.string.ws_end_text), stringResource(R.string.ws_end), { deleting = false }) {
+        scope.launch { vm.workspaces?.close(p.id) }
     }
 }
 

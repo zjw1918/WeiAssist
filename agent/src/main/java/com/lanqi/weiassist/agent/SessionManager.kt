@@ -407,17 +407,6 @@ class SessionManager(
      */
     var onEnded: (id: String, deleted: Boolean, files: Boolean) -> Unit = { _, _, _ -> }
 
-    /**
-     * Session [id]'s core is about to start work the user asked for elsewhere (an agent in a workspace, see PanePhone);
-     * [fresh]: a new task, so a Stop before it no longer holds. False when there is no screen for it now.
-     */
-    suspend fun prepareRun(id: String, fresh: Boolean): Boolean {
-        val s = loadLive(id)?.value ?: return false
-        if (s.summary.phone && screens.acquire(id) == null) return false
-        if (fresh) { stopped -= id; paused[id]?.value = false; onTaskStarted(id) }
-        return true
-    }
-
     /** Told just before a session's core is given a new task: per-task tool state starts over (see PhoneTools). */
     var onTaskStarted: (id: String) -> Unit = {}
 

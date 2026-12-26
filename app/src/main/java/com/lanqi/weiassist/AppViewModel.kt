@@ -102,6 +102,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { it?.displays ?: flowOf(emptyMap()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    /** The workspaces' agents that use the phone now, by pane. */
+    val phoneUse: StateFlow<Map<String, com.lanqi.weiassist.agent.PanePhone.Use>> = controller
+        .flatMapLatest { it?.panePhone?.using ?: flowOf(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    fun pausePhone(pane: String, on: Boolean) = withAgent { panePhone.pause(pane, on) }
+    fun stopPhone(pane: String) = withAgent { panePhone.stop(pane) }
+
     /** A display's live picture while collected (see PreviewHub). */
     fun frames(display: Int, purpose: com.lanqi.weiassist.agent.PreviewHub.Purpose) =
         controller.flatMapLatest { it?.previews?.frames(display, purpose) ?: flowOf(null) }
@@ -383,7 +390,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * engine or kind of session (dsh's own tools, or the user, may have made one); the user judges.
      */
     fun hasTermuxFiles(ids: Collection<String>) = ids.isNotEmpty() && termux?.installed() == true
-    fun stopAll() = withAgent { stopAll() }
+    fun stopAll() = withAgent { stopAll(panes = false) }
 
     // ---- the supervisor ---------------------------------------------------------------------------
     /** What is being typed (or was spoken) for the supervisor. */
