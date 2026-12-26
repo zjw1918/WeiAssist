@@ -303,7 +303,25 @@ Claude Code ran each task two or three times, the others once. Every form came o
 held while others tap), close-ups and links were tried there as well. Android refuses a gesture in which a new finger comes down at the
 very moment a held one goes on to its next part, hence `Finger.cuts`.
 
-**Not tried yet:** Pi with the tools, pausing, a real game, and `gesture` and links on a session's own (virtual) display.
+**Returning sooner.** Traces of 31 actions showed when apps report changes: first after 90 to 220 ms, sometimes later. The old wait gave up
+after 150 ms if nothing had come (the old screen was returned then), and otherwise asked for 450 ms of quiet, which the status bar's network
+speed kept breaking. Now (`awaitIdle`): up to 350 ms for the first change (800 for a link), then 250 ms of quiet, 350 after a new window;
+the status bar doesn't count. A game's picture is the second of the two that show it at rest (`Look.rested`), not a third; only when
+nothing has changed since before the tap is it given 0.9 s to begin. Typing that more typing follows waits 0.1 s of quiet.
+
+| On the Realme | Before | After |
+|---|---|---|
+| Tap in Calculator | 0.65–0.8 s | 0.45–0.53 s |
+| Tap in a web page that changes at once | 0.9–1.0 s | 0.7 s |
+| Tap in a page that draws itself (reacts at once / after 0.5 s) | 1.7 / 2.15 s | 1.0 / 1.7 s |
+| The form's three batches, without a model | 12.1 s | 7.8 s |
+| Form, Claude Code (2 runs) | 19–20 s | 15–16 s |
+| Sums and search, Claude Code (2 runs) | 30–32 s | 21–24 s |
+
+Opening an app and going home take longer than they did when the old wait returned at once (0.2–0.4 s → 1.0–1.2 s). A swipe in a long list
+takes 2.3 s as before: the list glides that long.
+
+**Not tried yet:** Pi with the tools, pausing, a real game, and `gesture`, links and the new waits on a session's own (virtual) display.
 
 ## Security
 

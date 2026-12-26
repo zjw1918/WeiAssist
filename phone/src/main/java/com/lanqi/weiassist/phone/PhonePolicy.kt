@@ -27,6 +27,9 @@ object PhonePolicy {
      */
     const val SCREEN_NOW = "\n\nScreen now:\n"
 
+    /** Fewer elements than this, and a screen can't be read: a game or a canvas is one or two. */
+    const val READABLE = 3
+
     /** In a screen's text: a web page fills most of it, and none of what it shows can be read (a game on a canvas). */
     const val DRAWN_PAGE = "(the web page here can't be read as text: look at a picture of it)"
 

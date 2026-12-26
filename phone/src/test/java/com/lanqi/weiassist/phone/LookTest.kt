@@ -35,4 +35,23 @@ class LookTest {
         val a = screen(0xE0B020)
         assertEquals(1.0, a.changed(Look(72, 160, IntArray(72 * 160), 1080, 2400)), 0.0)
     }
+
+    /** A screen that shows [colour] at a time; what [Look.rested] returns of it, and when. */
+    private fun rested(before: Int?, colour: (Long) -> Int): Pair<Int, Long>? = kotlinx.coroutines.runBlocking {
+        var now = 0L
+        fun look(c: Int) = Look(2, 2, IntArray(4) { c }, 200, 200)
+        Look.rested(before?.let(::look), { now }, { now += it }) { now += 50; colour(now).let { it to look(it) } }?.let { it.first to now }
+    }
+
+    @Test fun `a game is pictured once it is at rest`() {
+        val (old, moving, new) = Triple(0x000000, 0x808080, 0xffffff)
+        assertEquals("at once, as the second picture shows it", new to 400L, rested(old) { new })
+        assertEquals("after its move", new to 1100L, rested(old) { t -> if (t < 300) moving else if (t < 600) old else new })
+        assertEquals("it was slow to begin", new, rested(old) { t -> if (t < 600) old else new }?.first)
+        val (same, at) = rested(old) { old }!!
+        assertEquals(old, same)
+        assertTrue("nothing came of it: not waited for long", at in 900..1200)
+        assertEquals("nothing to compare with", old to 400L, rested(null) { old })
+        assertTrue("it never rests", rested(old) { t -> if (t / 100 % 2 == 0L) moving + (t.toInt() shl 4 and 0xffff) else new }!!.second <= 3000)
+    }
 }

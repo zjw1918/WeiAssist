@@ -44,6 +44,33 @@ class Look(val w: Int, val h: Int, private val cells: IntArray, val screenW: Int
         /** At most this share of the whole screen still changes: it has come to rest, but for its ambient effects. */
         const val AT_REST = 0.005
 
+        /** How long a screen may take to come to rest before it is taken as it is. */
+        private const val REST_MS = 2_500L
+        /** Between two pictures that are compared; Android gives no more than one every third of a second. */
+        private const val APART_MS = 350L
+        /** How long a game may take to show the first of what a tap does. */
+        private const val REACT_MS = 900L
+
+        /**
+         * The screen's picture, as [take] gets it, once it has come to rest: a game draws its moves without telling
+         * accessibility. As long as it looks as it did [before] the action, the game may only be slow to begin, and is given
+         * time for that. A screen that never rests is taken as it is in the end. Null when there is no picture to be had.
+         */
+        suspend fun <P> rested(before: Look?, clock: () -> Long, pause: suspend (Long) -> Unit, take: suspend () -> Pair<P, Look>?): Pair<P, Look>? {
+            val start = clock()
+            var taken = start
+            var last = take() ?: return null
+            while (clock() - start < REST_MS) {
+                pause((taken + APART_MS - clock()).coerceAtLeast(0))
+                taken = clock()
+                val next = take() ?: return null
+                val still = last.second.changed(next.second) <= AT_REST
+                last = next
+                if (still && (before == null || before.changed(next.second) > AT_REST || taken - start >= REACT_MS)) break
+            }
+            return last
+        }
+
         /** The size of a look at a [screenW] x [screenH] screen. */
         fun size(screenW: Int, screenH: Int): Pair<Int, Int> =
             (LONG.toDouble() / maxOf(screenW, screenH)).let { s -> (screenW * s).toInt().coerceAtLeast(1) to (screenH * s).toInt().coerceAtLeast(1) }

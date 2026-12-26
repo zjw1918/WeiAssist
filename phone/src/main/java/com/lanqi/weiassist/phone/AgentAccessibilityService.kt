@@ -44,13 +44,20 @@ class AgentAccessibilityService : AccessibilityService() {
     }
     /** Time of the last UI change event per display, for [awaitIdle]. */
     private val lastUiEvent = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    /** Likewise of the last window that came or went: what it shows may take longer to follow. */
+    private val lastWindowEvent = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     /** Which display each window is on (events only name their window). */
     private val windowDisplay = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName == packageName) return
+        val opened = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        // The status bar (its clock, the network's speed) changes every second or so, whatever the app does.
+        if (!opened && event.packageName == SYSTEM_UI && rootInActiveWindow?.packageName != SYSTEM_UI) return
         val display = displayOfWindow(event.windowId)
-        lastUiEvent[display] = android.os.SystemClock.uptimeMillis()
+        val now = android.os.SystemClock.uptimeMillis()
+        lastUiEvent[display] = now
+        if (opened) lastWindowEvent[display] = now
     }
 
     private fun displayOfWindow(windowId: Int): Int {
@@ -64,16 +71,35 @@ class AgentAccessibilityService : AccessibilityService() {
         return windowDisplay[windowId] ?: 0
     }
 
-    /** After an action: wait until [display] has stopped changing (quiet for [quietMs]), at most [maxMs]. */
-    suspend fun awaitIdle(display: Int = 0, quietMs: Long = 450, maxMs: Long = 3_000) {
+    /**
+     * After an action that began at [since]: wait until [display] has changed and stopped changing (quiet for [quietMs],
+     * longer after a new window), at most [maxMs]. When nothing has changed within [firstMs], nothing will. The times are
+     * from traces on a phone (Android 12): the first event comes 90 to 220 ms after a tap, and Android holds events back
+     * for 100 ms, so a shorter quiet would end between two of the same change.
+     */
+    suspend fun awaitIdle(display: Int = 0, since: Long = android.os.SystemClock.uptimeMillis(), firstMs: Long = 350, quietMs: Long = 250, maxMs: Long = 3_000) {
         val start = android.os.SystemClock.uptimeMillis()
-        delay(150) // let the action's first events arrive
         while (true) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - (lastUiEvent[display] ?: 0L) >= quietMs || now - start >= maxMs) return
-            delay(100)
+            val last = lastUiEvent[display] ?: 0L
+            val left = if (last < since) start + firstMs - now
+                else last + (if ((lastWindowEvent[display] ?: 0L) >= since) quietMs + WINDOW_MS else quietMs) - now
+            if (left <= 0 || now - start >= maxMs) return
+            delay(left.coerceAtMost(25))
         }
     }
+
+    /** After an app was started from [before]: wait until another one is in front, at most [maxMs]. */
+    suspend fun awaitLeft(before: CharSequence?, maxMs: Long = 2_500) {
+        val start = android.os.SystemClock.uptimeMillis()
+        while (rootInActiveWindow?.packageName.let { it == null || it == before } && android.os.SystemClock.uptimeMillis() - start < maxMs) delay(50)
+    }
+
+    fun front(): CharSequence? = rootInActiveWindow?.packageName
+
+    /** What is on [display] can't be read as text, as last seen: whether it is at rest, only pictures tell. */
+    fun drawsItself(display: Int): Boolean = (nodesByDisplay[display]?.size ?: return false) < PhonePolicy.READABLE ||
+        drawnPage[display].let { it != null && it == rootOf(display)?.windowId }
 
     /**
      * After an action settled: while [display] has no readable app window (one activity gone, the next not
@@ -98,7 +124,7 @@ class AgentAccessibilityService : AccessibilityService() {
         if (byPlace && drawnPage[display] == window) return
         while (android.os.SystemClock.uptimeMillis() - start < maxMs) {
             delay(150)
-            if (!hasEmptyWebView(display)) { drawnPage.remove(display); awaitIdle(display, quietMs = 300, maxMs = 1_500); return }
+            if (!hasEmptyWebView(display)) { drawnPage.remove(display); awaitIdle(display, firstMs = 100, quietMs = 300, maxMs = 1_500); return }
         }
         drawnPage[display] = window
     }
@@ -110,10 +136,14 @@ class AgentAccessibilityService : AccessibilityService() {
         val root = rootOf(display) ?: return false
         val screen = resources.displayMetrics.let { it.widthPixels.toLong() * it.heightPixels }
         val r = Rect()
+        // Chrome puts boxes without a name around what a page draws, so having children says nothing.
+        fun words(n: AccessibilityNodeInfo, depth: Int): Boolean = depth <= 40 && (0 until n.childCount).any { i ->
+            n.getChild(i)?.let { c -> c.isVisibleToUser && (!c.text.isNullOrBlank() || !c.contentDescription.isNullOrBlank() || c.isEditable || words(c, depth + 1)) } == true
+        }
         fun find(n: AccessibilityNodeInfo, depth: Int): Boolean {
             if (depth > 40 || !n.isVisibleToUser) return false
             // A big one only: a small empty web view (an ad slot) may stay empty.
-            if (n.className?.endsWith("WebView") == true) { n.getBoundsInScreen(r); return n.childCount == 0 && r.width().toLong() * r.height() * 6 >= screen }
+            if (n.className?.endsWith("WebView") == true) { n.getBoundsInScreen(r); return r.width().toLong() * r.height() * 6 >= screen && !words(n, depth) }
             return (0 until n.childCount).any { i -> n.getChild(i)?.let { find(it, depth + 1) } == true }
         }
         return find(root, 0)
@@ -140,7 +170,7 @@ class AgentAccessibilityService : AccessibilityService() {
     fun ownAppInFront() = rootInActiveWindow?.packageName == packageName
 
     /** The notification shade or another panel of the system's is open (the lock screen is the system's too, but no panel). */
-    fun panelInFront() = rootInActiveWindow?.packageName == "com.android.systemui" &&
+    fun panelInFront() = rootInActiveWindow?.packageName == SYSTEM_UI &&
         getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true
 
     private fun isMain(display: Int) = display == 0
@@ -460,8 +490,17 @@ class AgentAccessibilityService : AccessibilityService() {
         val full = capture().getOrElse { return Result.failure(it) }
         if (area != null) return Result.success(closeUp(full, area))
         val (w, h) = size(full.width, full.height)
-        return Result.success(Shot(jpeg(android.graphics.Bitmap.createScaledBitmap(full, w, h, true)), full.width, full.height, w, h, lookOf(full)))
+        return Result.success(shotOf(full, lookOf(full), w to h))
     }
+
+    /** What the model gets of the picture [full]. */
+    fun shotOf(full: android.graphics.Bitmap, look: Look, size: Pair<Int, Int> = Shot.forModel(full.width, full.height)): Shot {
+        val (w, h) = size
+        return Shot(jpeg(android.graphics.Bitmap.createScaledBitmap(full, w, h, true)), full.width, full.height, w, h, look)
+    }
+
+    /** The screen's picture and its colours now, or null when it can't be captured. */
+    suspend fun picture(): Pair<android.graphics.Bitmap, Look>? = capture().getOrNull()?.let { withContext(Dispatchers.Default) { it to lookOf(it) } }
 
     /** The screen's colours now, or null when it can't be captured. */
     suspend fun look(): Look? = capture().getOrNull()?.let { withContext(Dispatchers.Default) { lookOf(it).also { _ -> it.recycle() } } }
@@ -536,6 +575,8 @@ class AgentAccessibilityService : AccessibilityService() {
         }
 
         private const val LATE_MS = 10L
+        private const val WINDOW_MS = 100L
+        private const val SYSTEM_UI = "com.android.systemui"
         const val TAP_MS = 60L
         /** Between the taps of a double tap: Android takes 40 to 300 ms as one. */
         const val TAP_GAP_MS = 80L

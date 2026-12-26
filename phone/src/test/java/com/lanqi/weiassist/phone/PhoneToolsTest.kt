@@ -61,13 +61,41 @@ class PhoneToolsTest {
         val (text, picture) = Shot.split(f.tools.call("s", "tap_at", args("x" to 1, "y" to 2)))
         assertEquals("tapped${PhonePolicy.SCREEN_NOW}app: game  screen: 2400x1080", text)
         assertEquals(shot, picture)
-        assertEquals("""{"settled":true}""", f.actions.last().second)
+        assertEquals("read again after the picture: they are of the same moment", listOf("tap_at", "read_screen", "screenshot", "read_screen"), f.actions.map { it.first })
+        assertEquals("""{"settled":true}""", f.actions[2].second)
         // Without one (a protected window) the text is all there is; and the assistant's own screen is never pictured.
         f.shot = "error: protected"
         assertEquals("tapped${PhonePolicy.SCREEN_NOW}app: game  screen: 2400x1080\n", f.tools.call("s", "tap_at", args("x" to 1, "y" to 2)))
         val own = Fake(screen = "The assistant app itself is in front").apply { this.shot = shot.pack() }
         own.tools.call("s", "wait", args("ms" to 0))
         assertEquals(listOf("read_screen"), own.actions.map { it.first })
+    }
+
+    @Test fun `what can be read once a game is at rest is what the model gets`() = runBlocking {
+        val f = Fake(screen = "app: game  screen: 2400x1080\n").apply { shot = Shot("/9j/AAAA", 2400, 1080, 1600, 720).pack() }
+        f.leaves = { action, _ -> if (action == "screenshot") "app: game  screen: 2400x1080\n[1] Button \"Buy\" clickable" else null }
+        assertTrue("[1] Button \"Buy\"" in f.tools.call("s", "tap_at", args("x" to 1, "y" to 2)))
+        f.tools.check("s", "tap", args("id" to 1)) { f.asked += it; true }
+        assertEquals("Buy", f.asked.single().label)
+    }
+
+    @Test fun `a field without a name is found by the label before it`() = runBlocking {
+        val f = form().apply { screen = "app: x\n[1] View \"Name\"  @5,10\n[2] EditText clickable editable @5,20\n[3] View \"City\"  @5,30\n[4] EditText \"Bonn\" clickable editable @5,40\n[5] View \"Total\"  @5,50\n[6] Button \"Pay\" clickable @5,60" }
+        f.tools.call("s", "steps", turn(args("into" to "Name", "type" to "Ann"), args("into" to "city", "type" to "Rome")))
+        assertEquals(listOf(2, 4), f.did("type_text").map { it.getInt("id") })
+        f.tools.call("s", "steps", turn(args("tap" to "Name")))
+        assertEquals("only for typing", listOf(1), f.did("tap").map { it.getInt("id") })
+    }
+
+    @Test fun `only typing that more typing follows is not waited out`() = runBlocking {
+        val f = form()
+        f.tools.call("s", "read_screen", JSONObject())
+        f.tools.call("s", "steps", turn(args("id" to 1, "type" to "Ann"), args("id" to 2, "type" to "Rome"), args("tap" to "next")))
+        assertEquals(listOf(true, false), f.did("type_text").map { it.optBoolean("brief") })
+        val g = form()
+        g.tools.call("s", "read_screen", JSONObject())
+        g.tools.call("s", "steps", turn(args("id" to 1, "type" to "Ann", "submit" to true), args("id" to 2, "type" to "Rome")))
+        assertEquals(listOf(false, false), g.did("type_text").map { it.optBoolean("brief") })
     }
 
     @Test fun `a web page that draws itself is pictured, however much the browser around it says`() = runBlocking {

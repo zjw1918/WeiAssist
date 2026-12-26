@@ -22,9 +22,11 @@ class PhoneActions(private val context: Context) {
 
     /** Per session: how the screen looked in the last picture its model got, which "watch" compares with. */
     private val lastShown = java.util.concurrent.ConcurrentHashMap<String, Look>()
+    /** The screen of each task as it was at rest last, before what was done since. */
+    private val lastRest = java.util.concurrent.ConcurrentHashMap<String, Look>()
 
     /** A session's new run begins: what its earlier runs left in front says nothing about this one. */
-    fun runStarted(session: String) { lastFront.remove(session); lastShown.remove(session) }
+    fun runStarted(session: String) { lastFront.remove(session); lastShown.remove(session); lastRest.remove(session) }
 
     /**
      * [paused]: the session was paused while this action waited (the user looking at the app); the
@@ -103,12 +105,22 @@ class PhoneActions(private val context: Context) {
         }
         // open_app may wait for a slow app to start (see openOnDisplay), then for its screen to settle.
         return kotlinx.coroutines.withTimeoutOrNull(if (action == "open_app") 30_000 else 15_000) {
-            if (action == "settle" || action == "screenshot" && a.optBoolean("settled")) atRest(::look)
-            if (action == "settle") "settled"
-            else if (action == "screenshot") when (target) {
+            if (action == "settle" || action == "screenshot" && a.optBoolean("settled")) {
+                val shot = when (target) {
+                    Target.Main -> if (svc.ownAppInFront()) null else rested(session, svc::picture)?.let { (picture, look) -> if (action == "settle") null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { svc.shotOf(picture, look) } }
+                    is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        rested(session) { shotVirtual(target, null).getOrNull()?.let { s -> s.look?.let { s to it } } }?.first
+                    }
+                }
+                if (action == "settle") return@withTimeoutOrNull "settled"
+                if (shot != null) { shot.look?.let { lastShown[session] = it }; return@withTimeoutOrNull shot.pack() }
+                // No picture to be had (a protected window): what the app reports is all there is to go by.
+                svc.awaitIdle((target as? Target.Virtual)?.displayId ?: 0)
+            }
+            if (action == "screenshot") when (target) {
                 Target.Main -> svc.shot(Shot.Area.of(a))
                 is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { shotVirtual(target, Shot.Area.of(a)) }
-            }.fold({ shot -> shot.look?.let { lastShown[session] = it }; shot.pack() }, { it.message.orEmpty() })
+            }.fold({ shot -> shot.look?.let { lastShown[session] = it; lastRest[session] = it }; shot.pack() }, { it.message.orEmpty() })
             else when (target) {
                 Target.Main -> act(svc, action, a)
                 is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { actVirtual(svc, target, action, a) }
@@ -116,17 +128,9 @@ class PhoneActions(private val context: Context) {
         } ?: "$action timed out"
     }
 
-    /** Wait until the screen has come to rest, at most [REST_MS]: a game draws its moves without telling accessibility. */
-    private suspend fun atRest(look: suspend () -> Look?) {
-        val start = android.os.SystemClock.elapsedRealtime()
-        var before = look() ?: return
-        while (android.os.SystemClock.elapsedRealtime() - start < REST_MS) {
-            kotlinx.coroutines.delay(350)
-            val now = look() ?: return
-            if (before.changed(now) <= Look.AT_REST) return
-            before = now
-        }
-    }
+    /** The picture of [session]'s screen at rest, see [Look.rested]. */
+    private suspend fun <P> rested(session: String, take: suspend () -> Pair<P, Look>?): Pair<P, Look>? =
+        Look.rested(lastRest[session], android.os.SystemClock::elapsedRealtime, { kotlinx.coroutines.delay(it) }, take)?.also { lastRest[session] = it.second }
 
     /**
      * Wait until the place x, y looks different than in the last picture the model got, at most ms. Compared with that
@@ -174,7 +178,8 @@ class PhoneActions(private val context: Context) {
         val d = t.displayId
         // After an action that may open a window, bring back any task the session's apps opened on the
         // phone's own screen (see reclaim), then wait for this display to settle.
-        suspend fun String.settled(maxMs: Long = 3_000) = also { svc.awaitIdle(d, maxMs = maxMs); svc.awaitWindow(d); svc.awaitContent(d, byPlace = action in BY_PLACE) }.let { r ->
+        val since = android.os.SystemClock.uptimeMillis()
+        suspend fun String.settled(maxMs: Long = 3_000) = also { settle(svc, d, action, a, since, maxMs) }.let { r ->
             if (action in LAUNCHING && t.apps.isNotEmpty()) reclaim(t)?.let { "$r\n$it" } ?: r else r
         }
         return when (action) {
@@ -307,22 +312,31 @@ class PhoneActions(private val context: Context) {
     }
 
     private suspend fun act(svc: AgentAccessibilityService, action: String, a: JSONObject): String {
+        val since = android.os.SystemClock.uptimeMillis()
+        val before = if (action == "open_app") svc.front() else null
+        // Every action returns only once the screen has settled, so that the next read sees the result.
+        suspend fun String.settled() = also { settle(svc, 0, action, a, since) }
+        suspend fun String.opened() = also {
+            // "opened Settings (com.android.settings)": else nothing was started.
+            if (startsWith("opened") && before != null && !endsWith("($before)")) svc.awaitLeft(before)
+            settle(svc, 0, action, a, since, maxMs = 5_000)
+        }
         return when (action) {
             "read_screen" -> svc.readScreen()
-            "tap" -> svc.tap(a.getInt("id")).settled(svc)
-            "tap_at" -> svc.tapAt(a.getInt("x"), a.getInt("y"), a.times()).settled(svc, byPlace = true)
-            "gesture" -> Finger.parse(a).fold({ svc.gesture(it) }, { it.message.orEmpty() }).settled(svc, byPlace = true)
+            "tap" -> svc.tap(a.getInt("id")).settled()
+            "tap_at" -> svc.tapAt(a.getInt("x"), a.getInt("y"), a.times()).settled()
+            "gesture" -> Finger.parse(a).fold({ svc.gesture(it) }, { it.message.orEmpty() }).settled()
             "read_text" -> svc.textOf(a.getInt("id"))
-            "drag" -> drag(a) { x1, y1, x2, y2, move, hold -> svc.drag(x1, y1, x2, y2, move, hold) }.settled(svc, byPlace = true)
-            "long_press" -> (if (a.has("id")) svc.longPress(a.getInt("id"), a.pressMs()) else svc.longPressAt(a.getInt("x"), a.getInt("y"), a.pressMs())).settled(svc)
-            "type_text" -> if (!a.has("id")) svc.typeIntoFocused(a.getString("text"), a.optBoolean("submit")).settled(svc) else svc.typeText(a.getInt("id"), a.getString("text")).let { typed ->
+            "drag" -> drag(a) { x1, y1, x2, y2, move, hold -> svc.drag(x1, y1, x2, y2, move, hold) }.settled()
+            "long_press" -> (if (a.has("id")) svc.longPress(a.getInt("id"), a.pressMs()) else svc.longPressAt(a.getInt("x"), a.getInt("y"), a.pressMs())).settled()
+            "type_text" -> if (!a.has("id")) svc.typeIntoFocused(a.getString("text"), a.optBoolean("submit")).settled() else svc.typeText(a.getInt("id"), a.getString("text")).let { typed ->
                 if (!a.optBoolean("submit") || !typed.startsWith("typed")) typed
                 else "$typed; " + if (svc.imeEnter(a.getInt("id"))) "pressed enter" else NO_ENTER
-            }.settled(svc)
-            "scroll" -> svc.scroll(a.optInt("id", -1), a.getString("direction") == "forward").settled(svc)
-            "swipe" -> svc.swipe(a.getString("direction"), a.optDouble("fraction", 0.6).toFloat()).settled(svc)
-            "press_key" -> (if (a.getString("key") == "enter") (if (svc.imeEnter(null)) "pressed enter" else NO_ENTER) else svc.pressKey(a.getString("key"))).settled(svc)
-            "open_app" -> openApp(svc, a.optString("app"), a.optString("url")).settled(svc, maxMs = 5_000)
+            }.settled()
+            "scroll" -> svc.scroll(a.optInt("id", -1), a.getString("direction") == "forward").settled()
+            "swipe" -> svc.swipe(a.getString("direction"), a.optDouble("fraction", 0.6).toFloat()).settled()
+            "press_key" -> (if (a.getString("key") == "enter") (if (svc.imeEnter(null)) "pressed enter" else NO_ENTER) else svc.pressKey(a.getString("key"))).settled()
+            "open_app" -> openApp(svc, a.optString("app"), a.optString("url")).opened()
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"))
             else -> "unknown action"
         }
@@ -379,9 +393,17 @@ class PhoneActions(private val context: Context) {
         }
     }
 
-    /** Every action returns only once the screen has settled, so the next read sees the result. */
-    private suspend fun String.settled(svc: AgentAccessibilityService, maxMs: Long = 3_000, byPlace: Boolean = false) =
-        also { svc.awaitIdle(maxMs = maxMs); svc.awaitContent(byPlace = byPlace) }
+    /** Wait until [display] shows what [action], begun at [since], came to. */
+    private suspend fun settle(svc: AgentAccessibilityService, display: Int, action: String, a: JSONObject, since: Long, maxMs: Long = 3_000) {
+        // Another field is typed into next: it is found by what it is, wherever the keyboard has moved it.
+        if (a.optBoolean("brief")) return svc.awaitIdle(display, since, firstMs = 120, quietMs = 100, maxMs = 1_000)
+        // A game reports nothing: its picture is taken once that is at rest (see rested), and there is nothing else to wait for.
+        if (action in BY_PLACE && svc.drawsItself(display)) return
+        // A page takes a while until it begins to change.
+        svc.awaitIdle(display, since, firstMs = if (a.optString("url").isEmpty()) 350 else 800, maxMs = maxMs)
+        if (display != 0) svc.awaitWindow(display)
+        svc.awaitContent(display, byPlace = action in BY_PLACE)
+    }
 
     private suspend fun tapVirtual(t: Target.Virtual, x: Int, y: Int, times: Int): String {
         repeat(times) { i ->
@@ -483,8 +505,6 @@ class PhoneActions(private val context: Context) {
         /** How long a task waits for the user to close the shade. */
         private const val PANEL_MS = 20_000L
 
-        /** How long a screen may take to come to rest before it is taken as it is. */
-        private const val REST_MS = 2_500L
         /** The longest "watch". */
         const val MAX_WATCH_MS = 60_000L
 

@@ -82,7 +82,8 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
             // What is done by place, or where nothing can be read, is for the screen the last step leaves once at rest. (After
             // the last, the picture waits for that itself.) An element is found when it is there.
             if (i > 0 && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
-            val said = try { step(session, t, screen, step) } catch (e: NotDone) { return (done + "step ${i + 1} of ${all.size} not done: ${e.message}").joinToString("\n") }
+            val next = all.getOrNull(i + 1).takeIf { i + 1 < PhonePolicy.MAX_BATCH }
+            val said = try { step(session, t, screen, step, brief = step.fills() && next?.fills() == true) } catch (e: NotDone) { return (done + "step ${i + 1} of ${all.size} not done: ${e.message}").joinToString("\n") }
             done += "${i + 1}. $said"
             screen.old = true
         }
@@ -93,7 +94,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
     /** Why a step wasn't done, and the ones after it won't be. */
     private class NotDone(why: String) : Exception(why)
 
-    private suspend fun step(session: String, t: Task, screen: Elements, s: JSONObject): String {
+    private suspend fun step(session: String, t: Task, screen: Elements, s: JSONObject, brief: Boolean): String {
         suspend fun act(action: String, a: JSONObject) = run(session, action, a).also { if (DONE.none(it::startsWith) || "could not" in it) throw NotDone(it) }
         fun judge(label: String, blind: Boolean) { if (PhonePolicy.risky(label) || blind) throw NotDone(PhonePolicy.ASK_ALONE) }
         val what = VERBS.filter(s::has)
@@ -112,7 +113,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
                 val a = JSONObject().put("text", s.optString("type")).apply { if (id != null) put("id", id); if (s.optBoolean("submit")) put("submit", true) }
                 judge("", s.optBoolean("submit") && (id == null || t.blindTyped))
                 noteTyped(t, a)
-                return act("type_text", a)
+                return act("type_text", if (brief) a.put("brief", true) else a)
             }
         }
         if (s.has("tap") || s.id() != null) {
@@ -128,6 +129,9 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         if (drag == null || tapLike(drag)) run(session, "label_at", JSONObject().put("x", x).put("y", y)).let { judge(it, t.blindTyped && it.isBlank()) }
         return if (drag != null) act("drag", drag) else act("tap_at", JSONObject().put("x", x).put("y", y))
     }
+
+    /** A step that only types into an element: the next such one doesn't need the screen at rest. */
+    private fun JSONObject.fills() = has("type") && (has("into") || id() != null) && !has("x") && !optBoolean("submit")
 
     /** The elements of the screen as a batch goes on. [given]: those the model knows, by the ids it uses. */
     private inner class Elements(val session: String, val given: Map<Int, String>) {
@@ -171,6 +175,8 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
 
         private fun named(words: String, now: Map<Int, String>, field: Boolean): List<Int> {
             val hits = now.filterValues { l -> PhonePolicy.wordsOf(l).any { it.equals(words, ignoreCase = true) } }
+            // Many web forms have a field without a name, right after the text that names it.
+            if (field && hits.values.none { " editable" in it }) hits.keys.filter { " editable" in now[it + 1].orEmpty() }.let { if (it.isNotEmpty()) return it.map { n -> n + 1 } }
             // A label beside its field, or inside its button, says the same: the one that can be used is meant.
             val usable = hits.filterValues { if (field) " editable" in it else " clickable" in it }.ifEmpty { hits }
             return usable.entries.distinctBy { PhonePolicy.positionOf(it.value) }.map { it.key }
@@ -264,7 +270,9 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         // Only an app's screen: not the assistant's own, or one that can't be had now.
         if (!screen.startsWith("app:") || task(session).screen.size >= READABLE && PhonePolicy.DRAWN_PAGE !in screen) return seen
         val shot = run(session, "screenshot", JSONObject().put("settled", true))
-        return if (Shot.parse(shot) != null) "${seen.trimEnd()}\n$shot" else seen
+        // Text and picture are of the same moment: something to read may have come while the screen came to rest.
+        val now = readScreen(session).let { if (it.startsWith("app:")) "$result${PhonePolicy.SCREEN_NOW}$it" else seen }
+        return if (Shot.parse(shot) != null) "${now.trimEnd()}\n$shot" else now
     }
 
     private fun noteTyped(t: Task, args: JSONObject) {
@@ -307,8 +315,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         const val TRIES = 8
         const val EXPECT_TRIES = 25
         const val TRY_MS = 300L
-        /** Fewer elements than this say nothing about what an app shows. */
-        const val READABLE = 3
+        const val READABLE = PhonePolicy.READABLE
         /** Those that move something: repeated on purpose. */
         val MOVES = setOf("drag", "gesture", "swipe", "scroll")
         /** Arguments that are pixels on the screen. */
