@@ -334,6 +334,10 @@ on the Realme with a touch screen made by Android's `uinput` command, not with a
 **In a real game** (that match) a touch held back a card the agent was about to play, and it got the new screen instead. Still weak: 31 of 44
 `native_steps` calls had one step, and 54 `native_wait` calls stood beside them, as a game's slow screens are not waited out.
 
+**A wait inside the batch.** So a step can have `wait_ms` (5 s at most), or be only that: a game's animation is waited out without another
+call and picture. Tried on the Realme without a model, on a page that looks still but takes no tap for 3 s after each one: of three taps in
+one call the third was lost; with `wait_ms: 3000` all three counted. Not tried yet in a real match.
+
 **ColorOS ends Termux itself** when memory gets very short; a big game alone is enough (2026-12-26, 914 MB free). It gives every app
 a score, and ends those at or below a limit that rises to 79 as memory shrinks: the two apps used last have 84, others among the recent
 apps 56, the rest 8 or less (`OOM UidInfo` and `MemoryGuardAction` in the log). A better process rank, by a binding from WeiAssist, didn't

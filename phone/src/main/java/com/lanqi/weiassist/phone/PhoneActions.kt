@@ -138,6 +138,17 @@ class PhoneActions(private val context: Context) {
         if (action == "watch") return watch(session, a, ::look) {
             if (generation.get() != gen) "stopped by the user" else if (paused()) "paused by the user" else null
         }
+        // Paused meanwhile, the next action is what is held.
+        if (action == "pause") {
+            val ms = a.optLong("ms").coerceIn(0, PhonePolicy.MAX_PAUSE_MS)
+            val end = android.os.SystemClock.elapsedRealtime() + ms
+            while (true) {
+                if (generation.get() != gen) return "stopped by the user"
+                val left = end - android.os.SystemClock.elapsedRealtime()
+                if (left <= 0) return "waited $ms ms"
+                kotlinx.coroutines.delay(minOf(200, left))
+            }
+        }
         // open_app may wait for a slow app to start (see openOnDisplay), then for its screen to settle.
         return kotlinx.coroutines.withTimeoutOrNull(if (action == "open_app") 30_000 else 15_000) {
             if (action == "settle" || action == "screenshot" && a.optBoolean("settled")) {
@@ -538,7 +549,7 @@ class PhoneActions(private val context: Context) {
         /** Actions on a place on the screen, not on an element of it. */
         private val BY_PLACE = setOf("tap_at", "drag", "gesture")
         /** What only looks, or waits: that disturbs nobody. */
-        private val LOOKING = setOf("read_screen", "read_text", "label_at", "screenshot", "settle", "watch")
+        private val LOOKING = setOf("read_screen", "read_text", "label_at", "screenshot", "settle", "watch", "pause")
         /** Actions that can open the notification shade. */
         private val OPENS_PANEL = setOf("swipe", "drag", "gesture", "press_key")
         /** How long a task waits for the user to close the shade. */

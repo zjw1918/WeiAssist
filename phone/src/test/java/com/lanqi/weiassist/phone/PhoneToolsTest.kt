@@ -123,6 +123,27 @@ class PhoneToolsTest {
         assertEquals(JSONObject("""{"x1":1,"y1":2,"x2":100,"y2":200}""").toString(), JSONObject(f.actions[0].second).toString())
     }
 
+    @Test fun `a step can wait for the animation it starts`() = runBlocking {
+        val f = Fake().apply { says["pause"] = "waited 1500 ms" }
+        val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 200, "wait_ms" to 1500), args("wait_ms" to 1500), args("x" to 7, "y" to 8)))
+        assertTrue(said, said.startsWith("1. dragged; waited 1500 ms\n2. waited 1500 ms\n3. tapped${PhonePolicy.SCREEN_NOW}"))
+        assertEquals("a wait needs no screen at rest before it", listOf("drag", "pause", "pause", "settle", "label_at", "tap_at", "read_screen"), f.actions.map { it.first })
+        assertEquals("""{"ms":1500}""", f.actions[1].second)
+    }
+
+    @Test fun `stopped while it waits, a batch ends, and says what was done`() = runBlocking {
+        val f = Fake().apply { says["pause"] = "stopped by the user" }
+        val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "wait_ms" to 900), args("x" to 7, "y" to 8)))
+        assertTrue(said, said.startsWith("1. tapped\nthe wait after step 1 of 2 was cut short: stopped by the user"))
+        assertEquals(1, f.actions.count { it.first == "tap_at" })
+        assertTrue("step 1 of 2 not done: stopped" in f.tools.call("s", "steps", turn(args("wait_ms" to 900), args("x" to 7, "y" to 8))))
+        // What isn't done isn't waited for.
+        f.labels[7] = "立即购买"
+        val before = f.actions.count { it.first == "pause" }
+        f.tools.call("s", "steps", turn(args("x" to 7, "y" to 8, "wait_ms" to 900)))
+        assertEquals(before, f.actions.count { it.first == "pause" })
+    }
+
     @Test fun `a turn stops at a button the user is asked about, wherever it comes up`() = runBlocking {
         val f = Fake().apply { labels[7] = "立即购买" }
         val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2), args("x" to 7, "y" to 8), args("x" to 9, "y" to 9)))

@@ -181,7 +181,7 @@
 			"name": "native_steps",
 			"set": "phone",
 			"label": "Several steps",
-			"description": "Do several things in one call, in order: fill in a form, press a row of buttons, search, or play a whole turn of a game. Each call costs you seconds, so use this whenever you know the next steps. It stops at the first step that can't be done and says why; you get the screen it leaves. Each step is one of:\n- {id} or {tap: \"Next\"}: tap an element, by its id on the screen you have, or by its exact words, also on a screen that only comes up during the call. With hold_ms: a long press.\n- {id, type: \"Ann\"} or {into: \"Name\", type: \"Ann\"}: replace a field's text; submit: true then presses Enter. With type alone it goes to the field that has the cursor.\n- {x, y}: tap a point (screen pixels, as for native_tap_at); with to_x and to_y a drag; with hold_ms the finger stays that long.\n- {key: \"back\"}, {swipe: \"up\"}: as native_press_key and native_swipe.\n- {expect: \"Order summary\"}: go on only once these words are on the screen (waits up to 8 s). Put one where a new screen has to come.\nBy points you act blind: think what each step moves (when a card is played, the others close up), do first what moves nothing, and end the call where you need to see the result (a card drawn, a choice that opens). At most 20 steps. A button like Send, Pay or Delete is not pressed here: tap it by itself.",
+			"description": "Do several things in one call, in order: fill in a form, press a row of buttons, search, or play a whole turn of a game. Each call costs you seconds, so use this whenever you know the next steps. It stops at the first step that can't be done and says why; you get the screen it leaves. Each step is one of:\n- {id} or {tap: \"Next\"}: tap an element, by its id on the screen you have, or by its exact words, also on a screen that only comes up during the call. With hold_ms: a long press.\n- {id, type: \"Ann\"} or {into: \"Name\", type: \"Ann\"}: replace a field's text; submit: true then presses Enter. With type alone it goes to the field that has the cursor.\n- {x, y}: tap a point (screen pixels, as for native_tap_at); with to_x and to_y a drag; with hold_ms the finger stays that long.\n- {key: \"back\"}, {swipe: \"up\"}: as native_press_key and native_swipe.\n- {expect: \"Order summary\"}: go on only once these words are on the screen (waits up to 8 s). Put one where a new screen has to come.\n- wait_ms on any of these: after it, wait that long (at most 5000) before the next step; {wait_ms: 1500} alone only waits. The screen is given about 2 s to come to rest between steps anyway, so this is for what takes longer or pauses in between: a game's animation after a card or an attack.\nBy points you act blind: think what each step moves (when a card is played, the others close up), do first what moves nothing, and end the call where you need to see the result (a card drawn, a choice that opens). At most 20 steps. A button like Send, Pay or Delete is not pressed here: tap it by itself.",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -239,6 +239,9 @@
 								},
 								"expect": {
 									"type": "string"
+								},
+								"wait_ms": {
+									"type": "integer"
 								}
 							},
 							"additionalProperties": false

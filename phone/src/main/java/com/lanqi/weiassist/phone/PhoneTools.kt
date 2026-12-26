@@ -57,7 +57,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         "screenshot" -> run(session, "screenshot", args)
         "wait" -> {
             if (args.has("x") && args.has("y")) withScreen(session, run(session, "watch", args))
-            else { delay(args.optLong("ms").coerceIn(0, 5_000)); withScreen(session, "waited") }
+            else { delay(args.optLong("ms").coerceIn(0, PhonePolicy.MAX_PAUSE_MS)); withScreen(session, "waited") }
         }
         "steps" -> withScreen(session, steps(session, args))
         in ACTIONS -> {
@@ -81,10 +81,23 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         for ((i, step) in all.take(PhonePolicy.MAX_BATCH).withIndex()) {
             // What is done by place, or where nothing can be read, is for the screen the last step leaves once at rest. (After
             // the last, the picture waits for that itself.) An element is found when it is there.
-            if (i > 0 && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
+            // A step that only waits is itself what gives the screen its time.
+            val waits = step.has("wait_ms")
+            val onlyWaits = waits && step.length() == 1
+            if (i > 0 && !onlyWaits && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
             val next = all.getOrNull(i + 1).takeIf { i + 1 < PhonePolicy.MAX_BATCH }
-            val said = try { step(session, t, screen, step, brief = step.fills() && next?.fills() == true) } catch (e: NotDone) { return (done + "step ${i + 1} of ${all.size} not done: ${e.message?.removePrefix("Not done: ")}").joinToString("\n") }
-            done += "${i + 1}. $said"
+            try {
+                if (!onlyWaits) done += "${i + 1}. ${step(session, t, screen, step, brief = step.fills() && next?.fills() == true)}"
+                if (waits) {
+                    val said = act(session, "pause", JSONObject().put("ms", step.optLong("wait_ms")))
+                    if (onlyWaits) done += "${i + 1}. $said" else done[done.lastIndex] += "; $said"
+                }
+            } catch (e: NotDone) {
+                val why = e.message?.removePrefix("Not done: ")
+                // Done, but not waited out: the model must not do it again.
+                val which = if (done.size > i) "the wait after step ${i + 1} of ${all.size} was cut short" else "step ${i + 1} of ${all.size} not done"
+                return (done + "$which: $why").joinToString("\n")
+            }
             screen.old = true
         }
         if (all.size > PhonePolicy.MAX_BATCH) done += "The other ${all.size - PhonePolicy.MAX_BATCH} were not done: at most ${PhonePolicy.MAX_BATCH} in one call."
@@ -94,8 +107,12 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
     /** Why a step wasn't done, and the ones after it won't be. */
     private class NotDone(why: String) : Exception(why)
 
+    /** One action of a batch, which ends here if it wasn't done. */
+    private suspend fun act(session: String, action: String, a: JSONObject): String =
+        run(session, action, a).also { if (DONE.none(it::startsWith) || "could not" in it) throw NotDone(it) }
+
     private suspend fun step(session: String, t: Task, screen: Elements, s: JSONObject, brief: Boolean): String {
-        suspend fun act(action: String, a: JSONObject) = run(session, action, a).also { if (DONE.none(it::startsWith) || "could not" in it) throw NotDone(it) }
+        suspend fun act(action: String, a: JSONObject) = act(session, action, a)
         fun judge(label: String, blind: Boolean) { if (PhonePolicy.risky(label) || blind) throw NotDone(PhonePolicy.ASK_ALONE) }
         val what = VERBS.filter(s::has)
         if (what.size > 1) throw NotDone("it is ${what.joinToString(" and ")} at once; make them steps of their own")
@@ -121,7 +138,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
             judge(PhonePolicy.labelOf(t.screen[id].orEmpty()), false)
             return if (hold > 0) act("long_press", JSONObject().put("id", id).put("hold_ms", hold)) else act("tap", JSONObject().put("id", id))
         }
-        if (!s.has("x") || !s.has("y") || s.has("to_x") != s.has("to_y")) throw NotDone("it needs id, tap, x and y, type, key, swipe or expect; a drag needs x, y, to_x and to_y")
+        if (!s.has("x") || !s.has("y") || s.has("to_x") != s.has("to_y")) throw NotDone("it needs id, tap, x and y, type, key, swipe, expect or wait_ms; a drag needs x, y, to_x and to_y")
         val (x, y) = s.optInt("x") to s.optInt("y")
         // Held without moving, a finger is a drag that ends where it began.
         val drag = if (!s.has("to_x") && hold <= 0) null
@@ -311,7 +328,7 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
         /** What a step may do besides pressing something. */
         val VERBS = listOf("type", "key", "swipe", "expect")
         /** How the phone's answer to an action begins when it was done. */
-        val DONE = listOf("tapped", "dragged", "long-pressed", "typed", "pasted", "pressed", "swiped")
+        val DONE = listOf("tapped", "dragged", "long-pressed", "typed", "pasted", "pressed", "swiped", "waited")
         /** How often, and how long apart, a step looks for its element, or for the words it expects. */
         const val TRIES = 8
         const val EXPECT_TRIES = 25

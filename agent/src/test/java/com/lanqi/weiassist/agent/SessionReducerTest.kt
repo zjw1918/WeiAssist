@@ -333,6 +333,11 @@ class SessionReducerTest {
         assertEquals("Hi", s.streaming)
     }
 
+    @Test fun `a batch's waits are told with the steps they follow`() {
+        val a = JSONObject("""{"steps":[{"x":1,"y":2,"to_x":3,"to_y":4,"wait_ms":1500},{"wait_ms":900},{"key":"back"}]}""")
+        assertEquals("1,2 → 3,4 + 1500 ms · 900 ms · back", SessionReducer.stepDetail("steps", a))
+    }
+
     @Test fun `a run counts its steps and tokens, and ends as a stats item`() {
         val started = SessionReducer.userMessage(idle, "go", queued = false, now = 10_000)
         val usage = JSONObject().put("input", 1000).put("output", 50).put("cacheRead", 400).put("cacheWrite", 0).put("reasoning", 20)

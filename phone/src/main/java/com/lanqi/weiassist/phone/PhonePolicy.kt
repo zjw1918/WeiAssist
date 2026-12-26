@@ -42,6 +42,9 @@ object PhonePolicy {
     /** Steps in one call of `steps`: a game's turn, or a form. */
     const val MAX_BATCH = 20
 
+    /** The longest one step of `steps` may wait, and `wait` without a place to watch. */
+    const val MAX_PAUSE_MS = 5_000L
+
     /** Taps in one `tap_at`, in quick succession. */
     const val MAX_TAPS = 10
 

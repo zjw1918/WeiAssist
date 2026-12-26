@@ -297,6 +297,8 @@ object SessionReducer {
         "wait" -> "${a?.optInt("ms")} ms" + if (a?.has("x") == true) " · ${a.optInt("x")},${a.optInt("y")}" else ""
         "steps" -> a?.optJSONArray("steps")?.let { l -> (0 until l.length()).mapNotNull(l::optJSONObject) }.orEmpty().joinToString(" · ") { s ->
             val at = listOf("tap", "into").firstOrNull(s::has)?.let { "“${s.optString(it)}”" } ?: if (s.has("id")) "[${s.optInt("id")}]" else ""
+            val wait = if (s.has("wait_ms")) "${s.optInt("wait_ms")} ms" else ""
+            if (wait.isNotEmpty() && s.length() == 1) return@joinToString wait
             when {
                 s.has("type") -> "$at “${s.optString("type").take(40)}”".trim()
                 s.has("expect") -> "“${s.optString("expect").take(40)}” ?"
@@ -304,7 +306,7 @@ object SessionReducer {
                 s.has("swipe") -> s.optString("swipe")
                 at.isNotEmpty() -> at
                 else -> "${s.optInt("x")},${s.optInt("y")}" + if (s.has("to_x")) " → ${s.optInt("to_x")},${s.optInt("to_y")}" else ""
-            }
+            } + if (wait.isEmpty()) "" else " + $wait"
         }
         // The command, whole enough for the details sheet to show it (the step line shows its first line).
         "bash" -> a?.optString("command").orEmpty().trim().take(600)
