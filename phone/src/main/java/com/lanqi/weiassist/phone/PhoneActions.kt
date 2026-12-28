@@ -1,5 +1,6 @@
 package com.lanqi.weiassist.phone
 
+import kotlinx.coroutines.async
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -163,6 +164,14 @@ class PhoneActions(private val context: Context) {
                 // No picture to be had (a protected window): what the app reports is all there is to go by.
                 svc.awaitIdle((target as? Target.Virtual)?.displayId ?: 0)
             }
+            if (action == "long_press" && a.optBoolean("look")) return@withTimeoutOrNull pressLooking(a) { act ->
+                when (target) {
+                    Target.Main -> if (act) act(svc, action, a) else svc.shot().fold(Shot::pack) { it.message.orEmpty() }
+                    is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (act) actVirtual(svc, target, action, a) else shotVirtual(target, null).fold(Shot::pack) { it.message.orEmpty() }
+                    }
+                }
+            }
             if (action == "screenshot") when (target) {
                 Target.Main -> svc.shot(Shot.Area.of(a))
                 is Target.Virtual -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { shotVirtual(target, Shot.Area.of(a)) }
@@ -186,17 +195,14 @@ class PhoneActions(private val context: Context) {
         val (x, y) = a.getInt("x") to a.getInt("y")
         val ms = a.optLong("ms").coerceIn(0, MAX_WATCH_MS)
         val start = android.os.SystemClock.elapsedRealtime()
-        var before = lastShown[session]
+        val place = Look.Place(lastShown[session], x, y)
         while (true) {
             interrupted()?.let { return it }
             val now = look()
             val waited = android.os.SystemClock.elapsedRealtime() - start
-            if (now != null) {
-                if (before == null) before = now
-                if (before.changedAt(now, x, y) >= Look.DIFFERENT) return "$x,$y changed after ${waited / 1000} s"
-            }
+            if (now != null && place.changed(now)) return "$x,$y changed after ${waited / 1000} s"
             if (waited >= ms) return "no change at $x,$y in ${waited / 1000} s"
-            kotlinx.coroutines.delay(minOf(700, ms - waited).coerceAtLeast(1))
+            kotlinx.coroutines.delay(minOf(if (place.unsure) 400 else 700, ms - waited).coerceAtLeast(1))
         }
     }
 
@@ -565,11 +571,37 @@ class PhoneActions(private val context: Context) {
         /** The longest move or hold of one drag (the shell helper allows as much). */
         const val MAX_DRAG_MS = 10_000L
 
+        /**
+         * How long a drag rests on its target unless told otherwise. A busy game looks at the finger only once a frame: lifted
+         * the moment it arrives, it was never there (Hearthstone, with little memory left: attacks reported as done that never
+         * happened).
+         */
+        const val DRAG_HOLD_MS = 200L
+
+        /** A look at what a held finger shows: how long it stays down at least, and how long before its end the picture is asked for. */
+        private const val PEEK_MS = 1_500L
+        private const val PEEK_TAKES_MS = 700L
+
+        /**
+         * A press with the picture of what it shows while the finger is down: a game's card explains itself only as long, and
+         * the picture after the press came too late. [run] does the press (true) or takes the picture (false).
+         */
+        internal suspend fun pressLooking(a: JSONObject, run: suspend (press: Boolean) -> String): String = kotlinx.coroutines.coroutineScope {
+            val ms = maxOf(a.pressMs(), PEEK_MS)
+            a.put("hold_ms", ms)
+            val shot = async { kotlinx.coroutines.delay(ms - PEEK_TAKES_MS); run(false) }
+            val said = run(true)
+            val seen = shot.await()
+            if (Shot.parse(seen) != null) "$said; the picture is from just before the finger lifted\n$seen" else "$said; no picture of it: $seen"
+        }
+
         /** drag's arguments, clamped, to [f]. */
         private inline fun drag(a: JSONObject, f: (Int, Int, Int, Int, Long, Long) -> String): String = f(
             a.getInt("x1"), a.getInt("y1"), a.getInt("x2"), a.getInt("y2"),
-            a.optLong("duration_ms", 300).coerceIn(50, MAX_DRAG_MS), a.optLong("hold_ms", 0).coerceIn(0, MAX_DRAG_MS),
+            a.optLong("duration_ms", 300).coerceIn(50, MAX_DRAG_MS), dragHold(a),
         )
+
+        internal fun dragHold(a: JSONObject) = a.optLong("hold_ms", DRAG_HOLD_MS).coerceIn(0, MAX_DRAG_MS)
 
         private fun JSONObject.times() = optInt("times", 1).coerceIn(1, PhonePolicy.MAX_TAPS)
         private fun JSONObject.pressMs() = optLong("hold_ms", 700).coerceIn(500, MAX_DRAG_MS)

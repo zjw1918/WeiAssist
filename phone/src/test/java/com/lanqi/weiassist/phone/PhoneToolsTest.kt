@@ -40,12 +40,36 @@ class PhoneToolsTest {
 
     private fun args(vararg p: Pair<String, Any>) = JSONObject().apply { p.forEach { (k, v) -> put(k, v) } }
 
+    @Test fun `a drag rests on its target, unless told not to`() = kotlinx.coroutines.runBlocking {
+        assertEquals(PhoneActions.DRAG_HOLD_MS, PhoneActions.dragHold(args("x1" to 1)))
+        assertEquals(0L, PhoneActions.dragHold(args("hold_ms" to 0)))
+        val f = Fake()
+        f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 200), args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 200, "hold_ms" to 0)))
+        assertEquals("only what the model said is passed on", listOf(false, true), f.actions.filter { it.first == "drag" }.map { "hold_ms" in it.second })
+    }
+
     @Test fun `an action returns its result, then the screen it left`() = runBlocking {
         val screen = "app: x\n[1] TextView \"hi\"\n[2] Button \"a\"\n[3] Button \"b\""
         val f = Fake(screen = screen)
         assertEquals("did tap${PhonePolicy.SCREEN_NOW}$screen", f.tools.call("s", "tap", args("id" to 1)))
         assertEquals(listOf("tap", "read_screen"), f.actions.map { it.first })
         assertEquals("""{"id":1}""", f.actions[0].second) // arguments reach the phone as given
+    }
+
+    @Test fun `a press that looks shows what was there while the finger was down`() = runBlocking {
+        val shot = Shot("/9j/AAAA", 2400, 1080, 1600, 720)
+        val order = mutableListOf<String>()
+        val a = args("x" to 5, "y" to 6, "look" to true)
+        val said = PhoneActions.pressLooking(a) { press ->
+            if (press) { order += "down"; kotlinx.coroutines.delay(a.getLong("hold_ms")); order += "up"; "long-pressed at 5,6" } else { order += "picture"; shot.pack() }
+        }
+        assertEquals(listOf("down", "picture", "up"), order)
+        // The model gets that picture, not one of the screen after it.
+        val f = Fake(screen = "app: game  screen: 2400x1080\n").apply { says["long_press"] = said; this.shot = Shot("/9j/BBBB", 2400, 1080, 1600, 720).pack() }
+        val (text, picture) = Shot.split(f.tools.call("s", "long_press", a))
+        assertEquals("long-pressed at 5,6; the picture is from just before the finger lifted${PhonePolicy.SCREEN_NOW}app: game  screen: 2400x1080", text)
+        assertEquals(shot, picture)
+        assertTrue("no picture of it: error" in PhoneActions.pressLooking(a) { if (it) "long-pressed" else "error: protected" })
     }
 
     @Test fun `read_screen and screenshot are one call, and wait waits, then reads the screen`() = runBlocking {
@@ -129,8 +153,17 @@ class PhoneToolsTest {
         val f = Fake().apply { says["pause"] = "waited 1500 ms" }
         val said = f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "to_x" to 100, "to_y" to 200, "wait_ms" to 1500), args("wait_ms" to 1500), args("x" to 7, "y" to 8)))
         assertTrue(said, said.startsWith("1. dragged; waited 1500 ms\n2. waited 1500 ms\n3. tapped${PhonePolicy.SCREEN_NOW}"))
-        assertEquals("a wait needs no screen at rest before it", listOf("drag", "pause", "pause", "settle", "label_at", "tap_at", "read_screen"), f.actions.map { it.first })
+        assertEquals("a wait needs no screen at rest before it, nor after", listOf("drag", "pause", "pause", "label_at", "tap_at", "read_screen"), f.actions.map { it.first })
         assertEquals("""{"ms":1500}""", f.actions[1].second)
+    }
+
+    @Test fun `after a last step with a wait, the picture is taken at once`() = runBlocking {
+        fun game() = Fake(screen = "app: game  screen: 2400x1080\n").apply { shot = Shot("/9j/AAAA", 2400, 1080, 1600, 720).pack(); says["pause"] = "waited 900 ms" }
+        fun Fake.picture() = actions.single { it.first == "screenshot" }.second
+        val waited = game().also { it.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "wait_ms" to 900))) }
+        assertEquals("""{"settled":false}""", waited.picture())
+        val not = game().also { it.tools.call("s", "steps", turn(args("x" to 1, "y" to 2, "wait_ms" to 900), args("x" to 7, "y" to 8))) }
+        assertEquals("""{"settled":true}""", not.picture())
     }
 
     @Test fun `stopped while it waits, a batch ends, and says what was done`() = runBlocking {

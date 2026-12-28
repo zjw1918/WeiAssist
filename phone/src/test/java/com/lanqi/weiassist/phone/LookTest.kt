@@ -36,6 +36,16 @@ class LookTest {
         assertEquals(1.0, a.changed(Look(72, 160, IntArray(72 * 160), 1080, 2400)), 0.0)
     }
 
+    @Test fun `a place has changed when it stays changed, not when a light flies past`() {
+        val (theirs, mine, flash) = Triple(screen(0x807870), screen(0xE0B020), screen(0xFFFFFF))
+        fun seen(before: Look?, vararg looks: Look) = Look.Place(before, 1928, 528).let { p -> looks.map(p::changed) }
+        assertEquals(listOf(false, true), seen(theirs, mine, mine))
+        assertEquals("a flash", listOf(false, false, false, false), seen(theirs, flash, theirs, flash, theirs))
+        assertEquals("a flash, then my turn", listOf(false, false, true), seen(theirs, flash, mine, mine))
+        assertEquals("nothing to compare with", listOf(false, false, true), seen(null, theirs, mine, mine))
+        assertEquals("it never rests", 5, seen(theirs, flash, mine, flash, mine, flash, mine).indexOf(true))
+    }
+
     /** A screen that shows [colour] at a time; what [Look.rested] returns of it, and when. */
     private fun rested(before: Int?, colour: (Long) -> Int): Pair<Int, Long>? = kotlinx.coroutines.runBlocking {
         var now = 0L

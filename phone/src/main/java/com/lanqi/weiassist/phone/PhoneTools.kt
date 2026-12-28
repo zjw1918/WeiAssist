@@ -63,7 +63,8 @@ class PhoneTools(
             if (args.has("x") && args.has("y")) withScreen(session, run(session, "watch", args))
             else { delay(args.optLong("ms").coerceIn(0, PhonePolicy.MAX_PAUSE_MS)); withScreen(session, "waited") }
         }
-        "steps" -> withScreen(session, steps(session, args))
+        // The last step's own wait gave the screen its time: a game that never rests would only use up the player's turn.
+        "steps" -> steps(session, args).let { withScreen(session, it, settled = !waitedOut(args)) }
         in ACTIONS -> {
             if (tool == "type_text") noteTyped(task(session), args)
             withScreen(session, run(session, tool, args))
@@ -85,10 +86,10 @@ class PhoneTools(
         for ((i, step) in all.take(PhonePolicy.MAX_BATCH).withIndex()) {
             // What is done by place, or where nothing can be read, is for the screen the last step leaves once at rest. (After
             // the last, the picture waits for that itself.) An element is found when it is there.
-            // A step that only waits is itself what gives the screen its time.
+            // A wait is itself what gives the screen its time, before it and after.
             val waits = step.has("wait_ms")
             val onlyWaits = waits && step.length() == 1
-            if (i > 0 && !onlyWaits && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
+            if (i > 0 && !onlyWaits && !all[i - 1].has("wait_ms") && (step.has("x") || t.screen.size < READABLE)) run(session, "settle", JSONObject())
             val next = all.getOrNull(i + 1).takeIf { i + 1 < PhonePolicy.MAX_BATCH }
             try {
                 if (!onlyWaits) done += "${i + 1}. ${step(session, t, screen, step, brief = step.fills() && next?.fills() == true)}"
@@ -107,6 +108,9 @@ class PhoneTools(
         if (all.size > PhonePolicy.MAX_BATCH) done += "The other ${all.size - PhonePolicy.MAX_BATCH} were not done: at most ${PhonePolicy.MAX_BATCH} in one call."
         return done.joinToString("\n")
     }
+
+    /** Whether the batch ends with a wait. (One that stopped early does too: what it left is best seen at once.) */
+    private fun waitedOut(args: JSONObject) = moves(args).take(PhonePolicy.MAX_BATCH).lastOrNull()?.has("wait_ms") == true
 
     /** Why a step wasn't done, and the ones after it won't be. */
     private class NotDone(why: String) : Exception(why)
@@ -148,7 +152,7 @@ class PhoneTools(
         val (x, y) = s.optInt("x") to s.optInt("y")
         // Held without moving, a finger is a drag that ends where it began.
         val drag = if (!s.has("to_x") && hold <= 0) null
-        else JSONObject().put("x1", x).put("y1", y).put("x2", s.optInt("to_x", x)).put("y2", s.optInt("to_y", y)).apply { if (hold > 0) put("hold_ms", hold) }
+        else JSONObject().put("x1", x).put("y1", y).put("x2", s.optInt("to_x", x)).put("y2", s.optInt("to_y", y)).apply { if (s.has("hold_ms")) put("hold_ms", hold) }
         if (drag == null || tapLike(drag)) run(session, "label_at", JSONObject().put("x", x).put("y", y)).let { judge(it, t.blindTyped && it.isBlank()) }
         return if (drag != null) act("drag", drag) else act("tap_at", JSONObject().put("x", x).put("y", y))
     }
@@ -294,12 +298,14 @@ class PhoneTools(
     private suspend fun readScreen(session: String, again: Boolean = false): String =
         run(session, "read_screen", JSONObject().apply { if (again) put("again", true) }).also { task(session).apply { screen = PhonePolicy.parseScreen(it); text = it } }
 
-    private suspend fun withScreen(session: String, result: String): String {
+    private suspend fun withScreen(session: String, result: String, settled: Boolean = true): String {
         val screen = readScreen(session)
+        // It brought its own picture, of a moment that is over: one of the screen now would only hide it.
+        Shot.split(result).let { (said, shot) -> if (shot != null) return "$said${PhonePolicy.SCREEN_NOW}${screen.trimEnd()}\n${shot.pack()}" }
         val seen = "$result${PhonePolicy.SCREEN_NOW}$screen"
         // Only an app's screen: not the assistant's own, or one that can't be had now.
         if (!screen.startsWith("app:") || task(session).screen.size >= READABLE && PhonePolicy.DRAWN_PAGE !in screen) return seen
-        val shot = run(session, "screenshot", JSONObject().put("settled", true))
+        val shot = run(session, "screenshot", JSONObject().put("settled", settled))
         // Text and picture are of the same moment: something to read may have come while the screen came to rest.
         val now = readScreen(session).let { if (it.startsWith("app:")) "$result${PhonePolicy.SCREEN_NOW}$it" else seen }
         return if (Shot.parse(shot) != null) "${now.trimEnd()}\n$shot" else now

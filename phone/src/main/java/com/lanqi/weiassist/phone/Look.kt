@@ -28,7 +28,28 @@ class Look(val w: Int, val h: Int, private val cells: IntArray, val screenW: Int
     private fun differ(a: Int, b: Int): Boolean =
         listOf(16, 8, 0).any { s -> kotlin.math.abs((a shr s and 0xff) - (b shr s and 0xff)) > COLOUR }
 
+    /**
+     * The place ([x], [y]) that is waited on, as it was [before] (null: as it is first seen). It has changed once it keeps
+     * another look for two pictures: an effect that flies past is none, seen in a game (Hearthstone) over the End turn
+     * button. A place that goes on changing counts too, after [RESTLESS] pictures.
+     */
+    class Place(private var before: Look?, private val x: Int, private val y: Int) {
+        private var last: Look? = null
+        private var times = 0
+        /** It looked different just now, and the next picture tells. */
+        val unsure get() = times > 0
+
+        fun changed(now: Look): Boolean {
+            val old = before ?: now.also { before = it }
+            if (old.changedAt(now, x, y) < DIFFERENT) { times = 0; last = null; return false }
+            val still = last?.let { it.changedAt(now, x, y) < DIFFERENT } == true
+            last = now
+            return still || ++times >= RESTLESS
+        }
+    }
+
     companion object {
+        private const val RESTLESS = 6
         /** Cells along the screen's long side. */
         const val LONG = 160
         /** Half the side of the square looked at around a point, as a share of the long side. */

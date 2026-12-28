@@ -338,7 +338,20 @@ on the Realme with a touch screen made by Android's `uinput` command, not with a
 
 **A wait inside the batch.** So a step can have `wait_ms` (5 s at most), or be only that: a game's animation is waited out without another
 call and picture. Tried on the Realme without a model, on a page that looks still but takes no tap for 3 s after each one: of three taps in
-one call the third was lost; with `wait_ms: 3000` all three counted. Not tried yet in a real match.
+one call the third was lost; with `wait_ms: 3000` all three counted.
+
+In a real match (2026-12-27) the rest was still waited for on top of each wait: about 160 s in one match, over a quarter of the
+time of its turns. Now a step with `wait_ms` is followed at once by the next, and by the picture if it is the last.
+
+**A drag rests on its target** for 200 ms unless `hold_ms` says otherwise (`PhoneActions.DRAG_HOLD_MS`). Lifted the moment it arrived,
+the finger was missed by a busy game short of memory: attacks were reported as done and never happened, 12 damage in one match. In the
+next match every attack drag worked; since then one is lost now and then while an animation runs, and the second try works.
+
+**A long press can look** (`native_long_press` with `look: true`, `PhoneActions.pressLooking`): its picture is taken while the finger is
+still down. A game's card shows its text only that long, and the picture after the press came too late to read it.
+
+**`native_wait` at a place isn't woken by a light flying past** (`Look.Place`): a change there counts once two pictures in a row show it.
+Before, four or five waits a match ended early; now one to three do, when a big animation covers the place. The agent waits again.
 
 **ColorOS ends Termux itself** when memory gets very short; a big game alone is enough (2026-12-26, 914 MB free). It gives every app
 a score, and ends those at or below a limit that rises to 79 as memory shrinks: the two apps used last have 84, others among the recent
