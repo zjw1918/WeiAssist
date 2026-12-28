@@ -39,7 +39,7 @@ type Request struct {
 	On        bool     `json:"on,omitempty"`    // with "awake"
 	Files     bool     `json:"files,omitempty"` // with "workspace-close": delete its folder too
 
-	Tools json.RawMessage `json:"tools,omitempty"` // with "phone-serve": the phone's tools, as MCP lists them
+	Tools json.RawMessage `json:"tools,omitempty"` // with "phone-serve": the phone's tools, as MCP lists them; with "phone-tools": those the agent has
 	Args  json.RawMessage `json:"args,omitempty"`  // with "phone-call": for the tool called Name
 }
 

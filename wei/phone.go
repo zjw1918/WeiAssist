@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -49,7 +50,7 @@ func (s *server) phoneServe(c net.Conn, r *bufio.Reader, q Request) {
 	if s.phoneLink != nil {
 		_ = s.phoneLink.c.Close() // an app that was started again: the old connection only hasn't ended yet
 	}
-	s.phoneLink, s.phoneTools = l, q.Tools
+	s.phoneLink, s.phoneTools = l, asSent(q.Tools)
 	s.mu.Unlock()
 	if l.answer() == nil {
 		s.mu.Lock()
@@ -89,8 +90,16 @@ func (l *phoneLink) answer() error {
 	return send(l.c, Answer{})
 }
 
-// phoneToolList answers with the tools, once there are any: q.Wait seconds long. The app may be closed since: they stay,
-// so that an agent's tools don't come and go, and a call says why it can't be done.
+// asSent is m as [send] writes it, so that two lists can be compared.
+func asSent(m json.RawMessage) json.RawMessage {
+	if b, err := json.Marshal(m); len(m) > 0 && err == nil {
+		return b
+	}
+	return nil
+}
+
+// phoneToolList answers with the tools, once there are any that aren't those the agent has (q.Tools): q.Wait seconds long.
+// The app may be closed since: they stay, so that an agent's tools don't come and go, and a call says why it can't be done.
 func (s *server) phoneToolList(c net.Conn, r *bufio.Reader, q Request) {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
@@ -100,11 +109,12 @@ func (s *server) phoneToolList(c net.Conn, r *bufio.Reader, q Request) {
 	gone := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, r); close(gone) }()
 	late := time.After(time.Duration(q.Wait) * time.Second)
+	has := asSent(q.Tools)
 	for {
 		s.mu.Lock()
 		tools := s.phoneTools
 		s.mu.Unlock()
-		if len(tools) > 0 || q.Wait <= 0 {
+		if len(tools) > 0 && !bytes.Equal(tools, has) || q.Wait <= 0 {
 			_ = send(c, Answer{Tools: tools})
 			return
 		}
@@ -180,8 +190,9 @@ func mcp(pane string, in io.Reader, out io.Writer) error {
 		defer writing.Unlock()
 		_ = send(out, m)
 	}
-	// None yet: the user may allow it later, or the app may be on its way. Then the agent is told to ask again.
-	await := func() {
+	// The agent is told to ask again once there are others than those it has: none yet, as the user may allow it later or
+	// the app may be on its way; or an app that was updated while the agent goes on, and can do more now.
+	await := func(has json.RawMessage) {
 		mu.Lock()
 		defer mu.Unlock()
 		if waiting {
@@ -190,7 +201,7 @@ func mcp(pane string, in io.Reader, out io.Writer) error {
 		waiting = true
 		go func() {
 			for {
-				if a, err := call(Request{Op: "phone-tools", Wait: 3600}); err == nil && len(a.Tools) > 0 {
+				if a, err := call(Request{Op: "phone-tools", Wait: 3600, Tools: has}); err == nil && len(a.Tools) > 0 && !bytes.Equal(asSent(a.Tools), asSent(has)) {
 					break
 				} else if err != nil {
 					time.Sleep(5 * time.Second)
@@ -252,9 +263,7 @@ func mcp(pane string, in io.Reader, out io.Writer) error {
 				a.Tools = json.RawMessage("[]")
 			}
 			result(map[string]any{"tools": a.Tools})
-			if string(a.Tools) == "[]" {
-				await()
-			}
+			await(a.Tools)
 		case "tools/call":
 			var p struct {
 				Name string          `json:"name"`

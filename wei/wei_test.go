@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -775,6 +776,16 @@ func TestAgentsUseThePhoneThemselves(t *testing.T) {
 	if r := next(); len(r.Result.Tools) != 1 || r.Result.Tools[0].Name != "native_tap" {
 		t.Errorf("%+v", r)
 	}
+	// The app is updated and comes back with more: the agent goes on, and is told. The same tools again are no news.
+	_, _ = f.phoneApp(`[ {"name":"native_tap"} ]`)
+	c, app = f.phoneApp(`[{"name":"native_tap"},{"name":"native_look"}]`)
+	if r := next(); r.Method != "notifications/tools/list_changed" {
+		t.Errorf("%+v", r)
+	}
+	say(`{"jsonrpc":"2.0","id":14,"method":"tools/list"}`)
+	if r := next(); r.ID != 14 || len(r.Result.Tools) != 2 {
+		t.Errorf("%+v", r)
+	}
 	heard := func() (m phoneCall) {
 		t.Helper()
 		if err := app.Decode(&m); err != nil {
@@ -1284,6 +1295,29 @@ func TestOpeningWakes(t *testing.T) {
 	if p := f.pane(bob); p.Asleep || p.Waking || !p.Seen {
 		t.Errorf("%+v", p)
 	}
+}
+
+// Seen on a phone: a viewer's tmux client that didn't leave. Its pane counted as looked at for days and never slept.
+func TestAViewerThatIsGoneKeepsNobodyAwake(t *testing.T) {
+	t.Setenv("WEI_SLEEP_SECONDS", "1")
+	f := begin(t)
+	bob := f.resumable("bob")
+	v := f.watch(bob, 80, 24)
+	v.sees(t, "ready")
+	f.typed(bob, "done")
+	f.wait(bob, "done")
+	out, err := tmux("list-clients", "-F", "#{client_pid}")
+	pid, _ := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || pid == 0 {
+		t.Fatal(out, err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	_ = v.c.Close()
+	f.until("it sleeps", func() bool { return f.pane(bob).Asleep })
+	f.until("the client is gone", func() bool { return syscall.Kill(pid, 0) != nil })
 }
 
 func TestWhoStaysAwake(t *testing.T) {

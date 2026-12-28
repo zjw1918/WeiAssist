@@ -117,6 +117,7 @@ message and, if the user hasn't seen the result, its **Done**. So the number of 
 
 - **It wakes** in the same conversation when the user opens it, or when a message comes for it (delivered when it is ready). That is no news for the user.
 - **It stays awake** while somebody looks at it, while the user has something typed or a menu open there, while a message is on its way to it, and while it waits for an answer.
+  "Looks at it" ends with the app's connection, not with the tmux client behind it: one that doesn't leave within 3 s is killed.
 - **What it left running counts too,** like a development server started with `&`: that would end with it. `wei` notes the agent's own processes when it begins to
   work; anything else with the pane's mark (`WEI_PANE`) later keeps it awake, and `serve.log` says what. A server in a shell pane is not affected: shells never sleep.
 - **The user decides** in the pane's menu: **Put to sleep** now, or **Keep awake when finished**, for an agent that waits for a time or an event by itself, which `wei` can't see.
@@ -349,6 +350,9 @@ next match every attack drag worked; since then one is lost now and then while a
 
 **A long press can look** (`native_long_press` with `look: true`, `PhoneActions.pressLooking`): its picture is taken while the finger is
 still down. A game's card shows its text only that long, and the picture after the press came too late to read it.
+
+**Tools after an update:** an agent that runs while WeiAssist is updated is told that the tools changed (`wei mcp` compares its list with
+the app's and sends `tools/list_changed`). Before, it kept the old list until it was started again: `look` was missing in a match.
 
 **`native_wait` at a place isn't woken by a light flying past** (`Look.Place`): a change there counts once two pictures in a row show it.
 Before, four or five waits a match ended early; now one to three do, when a big animation covers the place. The agent waits again.

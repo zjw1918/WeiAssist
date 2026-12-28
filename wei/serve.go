@@ -959,7 +959,8 @@ func (s *server) attach(c net.Conn, r *bufio.Reader, q Request) {
 		s.tell()
 	}
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.viewers, v); s.mu.Unlock() }()
+	gone := func() { s.mu.Lock(); delete(s.viewers, v); s.mu.Unlock() }
+	defer gone()
 
 	size := &pty.Winsize{Cols: 80, Rows: 24}
 	if q.Cols > 1 && q.Rows > 1 && q.Cols <= 1000 && q.Rows <= 1000 {
@@ -1002,8 +1003,11 @@ func (s *server) attach(c net.Conn, r *bufio.Reader, q Request) {
 			}
 		}
 	}
-	_ = cmd.Process.Signal(syscall.SIGHUP) // the tmux client leaves; the pane goes on
+	gone()                                                                    // nobody looks at the pane any more, however long tmux takes to leave: it may sleep
+	_ = cmd.Process.Signal(syscall.SIGHUP)                                    // the tmux client leaves; the pane goes on
+	stuck := time.AfterFunc(3*time.Second, func() { _ = cmd.Process.Kill() }) // it asks its server first, which may not answer
 	_ = cmd.Wait()
+	stuck.Stop()
 	_ = f.Close()
 	<-done
 }
