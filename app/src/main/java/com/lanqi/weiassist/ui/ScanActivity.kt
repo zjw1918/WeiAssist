@@ -64,11 +64,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lanqi.weiassist.R
+import com.lanqi.weiassist.uprightOnPhones
 import java.util.concurrent.Executors
 
 /** A page of its own for scanning a QR code, opened from Settings. */
 class ScanActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        uprightOnPhones()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { AppTheme { ScanScreen(onClose = ::finish) } }

@@ -1,5 +1,7 @@
 package com.lanqi.weiassist
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -42,6 +44,18 @@ import com.lanqi.weiassist.ui.HomeScreen
 import com.lanqi.weiassist.ui.Tab
 import com.lanqi.weiassist.ui.SignInScreen
 import com.lanqi.weiassist.ui.WelcomeScreen
+
+/** A tablet's shorter side, at least: from here on the app turns with the device. */
+private const val TABLET_DP = 600
+
+/**
+ * A phone on its side has no room for these pages, less still with a keyboard: there they stay upright. Set both ways, since
+ * a foldable is the one or the other, and Android keeps what was asked for when it creates the activity again.
+ */
+internal fun Activity.uprightOnPhones() {
+    requestedOrientation = if (resources.configuration.smallestScreenWidthDp < TABLET_DP) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+}
 
 class MainActivity : ComponentActivity() {
     /**
@@ -94,6 +108,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        uprightOnPhones()
         super.onCreate(savedInstanceState)
         // Only on a fresh launch: a recreated activity keeps its first intent, and reading it again would start its task again.
         if (savedInstanceState == null) readDebug(intent)

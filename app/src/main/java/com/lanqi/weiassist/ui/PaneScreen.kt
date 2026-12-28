@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,10 +29,12 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -134,11 +138,15 @@ fun PaneScreen(vm: AppViewModel, id: String) {
     // Here and not in its bar: that goes for a moment while the terminal is drawn again, as after coming back from the browser.
     var signInOpened by rememberSaveable { mutableStateOf<String?>(null) }
     val message = vm.paneInput[id].orEmpty()
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    // Half a phone's screen (split screen) with the keyboard up has a few lines left: they are the terminal's. The rest comes back without it.
+    val tight = typing && LocalConfiguration.current.screenHeightDp < TIGHT_DP
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(
+            if (tight) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+            else TopAppBar(
                 navigationIcon = { IconButton(onClick = close) { AppIcon(R.drawable.ic_arrow_back, stringResource(R.string.back)) } },
                 title = {
                     Column {
@@ -187,8 +195,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
-            if (now != null && pane != null) TabStrip(now.tabs(pane.workspace), pane, onAdd = { adding = true }) { vm.openPane.value = it.first().id }
-            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (now != null && pane != null && !tight) TabStrip(now.tabs(pane.workspace), pane, onAdd = { adding = true }) { vm.openPane.value = it.first().id }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth >= 600.dp
                 // With the keyboard up, a phone has room for one.
@@ -224,7 +231,7 @@ fun PaneScreen(vm: AppViewModel, id: String) {
                     onSend = { terminal.message(message); vm.paneInput.remove(id) }, extra = dictationMic(vm, DictationTarget.Pane),
                 )
             }
-            if (terminal != null) KeyBar(terminal, composing) { composing = !composing }
+            if (terminal != null && !tight) KeyBar(terminal, composing) { composing = !composing }
         }
     }
     if (renaming && pane != null) NameDialog(pane.name, { renaming = false }) { scope.launch { workspaces.rename(id, it) } }
@@ -235,6 +242,9 @@ fun PaneScreen(vm: AppViewModel, id: String) {
 }
 
 private const val NOT_LISTED_MS = 3_000L
+
+/** Lower than this, a screen has no room for a terminal between its bars and the keyboard. */
+private const val TIGHT_DP = 480
 
 /** The workspace's tabs, each with what its panes are doing. */
 @Composable

@@ -237,7 +237,8 @@ It is the same screen as Settings → Linux commands (Termux), without its two o
 - **Workspaces tab:** on top what is for the user (asks, failed, done), then each workspace with its agents, what they are doing and
   their last message. The tab's badge counts the agents that ask something.
 - **A workspace:** tabs with a dot for each pane's state, one terminal or several at once: stacked on a phone, side by side from 600 dp.
-  With the keyboard up a phone shows only the one typed into.
+  With the keyboard up a phone shows only the one typed into. WeiAssist stays upright on a phone (`uprightOnPhones`); a tablet
+  turns. Where the window is low all the same (split screen), the bars are hidden while the keyboard is up.
 - **Messages between agents:** who asked whom, whether it was delivered, and the answer; for all, or for one agent.
 - **Keys:** a bar with ↑, ↓, Enter and Esc first, as they answer an agent's questions; a message box for longer text and voice.
 - **Notifications** while WeiAssist isn't in front: an agent asks something, or finished. Tapping one opens its terminal.
