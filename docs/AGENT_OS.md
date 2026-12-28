@@ -1,6 +1,6 @@
 # Agent workspaces: WeiAssist as an Android agent OS
 
-Status: **phases 0–4 built** on `feat/agent-os` (2026-12-24), and part of phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
+Status: **phases 0–4 built** (2026-12-24), first released in 0.7.0, and part of phase 5; see [Steps](#steps). [Architecture](ARCHITECTURE.md) describes
 the rest of the app.
 
 ## Goal

@@ -25,20 +25,16 @@ phone? Talk to it from Telegram. It is a research and study project.
 [Antigravity CLI](https://antigravity.google), which the app installs for you. There are no servers of ours in
 between: the app talks to your provider directly, and your keys stay on the phone.
 
+**New: a team of coding agents on your phone.** Claude Code, Codex, Pi and Antigravity work side by side, write to
+each other and check each other's work. [More below](#agent-workspaces).
+
 **Optional: your phone as an AI gateway.** Turn it on in Settings and the phone runs
 [magpie](https://github.com/yetone/magpie) in Termux: sign in once with your subscriptions and keys, and Pi, DeepSeek Harness, every app
 on the phone and every device on your network can use them through one API. [More below](#ai-gateway-magpie).
 
 [Download](https://github.com/zjw1918/WeiAssist/releases/latest) · [Termux setup](docs/TERMUX.md) ·
-[Telegram](docs/TELEGRAM.md) · [AI gateway](#ai-gateway-magpie) · [Voice input](#voice-input) · [Architecture](docs/ARCHITECTURE.md) · [Progress](docs/PROGRESS.md) ·
+[Telegram](docs/TELEGRAM.md) · [Agent workspaces](#agent-workspaces) · [AI gateway](#ai-gateway-magpie) · [Voice input](#voice-input) · [Architecture](docs/ARCHITECTURE.md) · [Progress](docs/PROGRESS.md) ·
 [Roadmap](docs/ROADMAP.md)
-
-<p align="center">
-  <img src="docs/images/telegram-demo.gif" width="560"
-    alt="Telegram on a Mac and the phone side by side: asked for San Diego's weather, the assistant answers using Termux; asked to email the forecast with Gmail, it writes the email on the phone and asks before tapping Send, in Telegram and on the phone; Deny is tapped in Telegram and nothing is sent">
-</p>
-
-It writes the email on the phone and asks before tapping Send, in Telegram and on the phone. Deny, and nothing is sent.
 
 ## Install
 
@@ -72,6 +68,37 @@ Pi and DeepSeek Harness use the same providers, keys and sign-ins. Antigravity h
 **AI providers** it is a source of its own beside WeiAssist and the Gateway: choosing it also makes it the engine of new
 sessions. Its tool permission (what it does without asking) is in its setup screen. All of them get the app's phone tools and safety checks. Each conversation keeps the
 engine it started with.
+
+## Agent workspaces
+
+<p align="center">
+  <img src="docs/images/agent-workspaces.jpg" width="720"
+    alt="On the left, a phone with WeiAssist open: Antigravity works in its own terminal on a message it got from Claude Code, with tabs for the other agents. On the right, Claude Code, Codex, Pi and Antigravity in a circle, sending messages to each other">
+</p>
+
+Run Claude Code, Codex, Pi, Antigravity and plain shells side by side on the phone, each in its own terminal, and let
+them work as a team. You talk to one of them in plain words, for example:
+
+> Build me a library app in Go. You are the boss: hire Codex for the backend, Pi for the loans and Antigravity for the
+> screens. Let them check each other's work. When it is ready, borrow a book in it on this phone, like a real person would.
+
+In our [demo film](https://youtu.be/oZPkqQMJWwQ), a request like this one became a working app in 16
+minutes: the agents split the work, checked each other's code and tried the app on the phone, and 14 problems were found and fixed.
+
+- **They talk to each other.** An agent can ask another one, review its work or start a helper. You can read every
+  message. One never lands in the middle of what you are typing, or answers a question meant for you.
+- **You see who needs you.** The **Workspaces** tab shows who is working, done or waiting for you, and a notification
+  tells you when WeiAssist isn't in front.
+- **They can use the phone, if you let them.** Turn on **Let agents use the phone**, and they open and operate your apps
+  themselves. You can watch, pause and stop it, and Send, Pay or Delete is asked first.
+
+To start, turn on **Settings → Agent workspaces**. The app takes you through Termux one tap at a time, in a few minutes. Then
+tap **+**, choose an agent and sign in to it with your own account; one that isn't installed yet is installed there. Claude
+Code also needs Ubuntu, which is set up for it.
+
+Each agent uses its own account and plan, not the providers you set up in WeiAssist. A team uses up a plan faster than one agent.
+
+How it works: [docs/AGENT_OS.md](docs/AGENT_OS.md).
 
 ## AI gateway (magpie)
 
@@ -183,9 +210,8 @@ It understands voice messages too, if you run the voice server on your own Apple
 - **Phone tasks:** it can use your apps, and asks before anything like Send, Pay or Delete. After one Wireless
   debugging pairing, on the phone itself (no computer or root), each task gets its own virtual screen, so several can
   run side by side while you use the phone.
-- **Agent workspaces (beta):** run Claude Code, Codex, Pi, Antigravity and shells side by side in Termux, each in its own
-  terminal, several of a kind if you like. They can ask each other, review each other's work and start helpers; the
-  app shows which one needs you. Off by default: Settings → Agent workspaces. More in [docs/AGENT_OS.md](docs/AGENT_OS.md).
+- **Agent workspaces:** Claude Code, Codex, Pi, Antigravity and shells side by side in Termux, working as a team.
+  Off by default ([more](#agent-workspaces)).
 - **English and Chinese UI.**
 
 ## Privacy and safety
@@ -208,7 +234,7 @@ More in [SECURITY.md](SECURITY.md).
 | Set up Linux commands | [docs/TERMUX.md](docs/TERMUX.md) |
 | Talk to it from Telegram | [docs/TELEGRAM.md](docs/TELEGRAM.md) |
 | Use the AI gateway | [AI gateway](#ai-gateway-magpie) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#where-the-ai-providers-come-from) |
-| Run coding agents side by side | [docs/AGENT_OS.md](docs/AGENT_OS.md) |
+| Run coding agents side by side | [Agent workspaces](#agent-workspaces) · [docs/AGENT_OS.md](docs/AGENT_OS.md) |
 | Understand how it fits together | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | See what's done and what's next | [docs/PROGRESS.md](docs/PROGRESS.md) · [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |

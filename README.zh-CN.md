@@ -20,15 +20,11 @@
 
 **AI 引擎由你选。** 智能体循环可以跑在内置的 [Pi](https://github.com/earendil-works/pi) 上，也可以跑在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 或 Google 的 [Antigravity CLI](https://antigravity.google) 上（应用会帮你安装）。中间没有我们的服务器：应用直接连接你的 AI 服务，密钥只保存在手机上。
 
+**新功能：手机上的编程智能体团队。** Claude Code、Codex、Pi 和 Antigravity 并排工作，互相发消息，互相检查。[详见下文](#智能体工作区)。
+
 **可选：把手机变成 AI 网关。** 在设置中开启后，手机会在 Termux 里运行 [magpie](https://github.com/yetone/magpie)：用你的订阅和密钥登录一次，Pi、DeepSeek Harness、手机上的其他应用和局域网里的设备都能通过同一个 API 使用它们。[详见下文](#ai-网关magpie)。
 
-[下载](https://github.com/zjw1918/WeiAssist/releases/latest) · [Termux 设置](docs/TERMUX.md) · [Telegram](docs/TELEGRAM.md) · [AI 网关](#ai-网关magpie) · [语音输入](#语音输入) · [架构](docs/ARCHITECTURE.md) · [进度](docs/PROGRESS.md) · [路线图](docs/ROADMAP.md)（文档为英文）
-
-<p align="center">
-  <img src="docs/images/telegram-demo.gif" width="560" alt="Mac 上的 Telegram 和手机并排：问圣地亚哥的天气，助手用 Termux 回答；让它用 Gmail 发送天气预报，它在手机上写好邮件，点发送前在 Telegram 和手机上同时询问；在 Telegram 里点了拒绝，什么也没发出">
-</p>
-
-它在手机上写好邮件，点发送前在 Telegram 和手机上同时询问。点拒绝，什么也不会发出。
+[下载](https://github.com/zjw1918/WeiAssist/releases/latest) · [Termux 设置](docs/TERMUX.md) · [Telegram](docs/TELEGRAM.md) · [智能体工作区](#智能体工作区) · [AI 网关](#ai-网关magpie) · [语音输入](#语音输入) · [架构](docs/ARCHITECTURE.md) · [进度](docs/PROGRESS.md) · [路线图](docs/ROADMAP.md)（文档为英文）
 
 ## 安装
 
@@ -54,6 +50,29 @@
 | 版本 | 随应用附带 | 默认安装测试过的版本；也可以装更新的或任意版本，随时退回 | Google 当前发布的版本 |
 
 Pi 和 DeepSeek Harness 使用同样的 AI 服务、密钥和登录。Antigravity 有自己的账号和模型，所以在 **AI 服务** 中它是与小维助手、网关并列的一个来源：选择它也就让它成为新会话的引擎。它的工具权限（无需询问即可做的事）在它的设置页面中。所有引擎都有应用的手机工具和安全检查。每个对话一直使用它开始时的引擎。
+
+## 智能体工作区
+
+<p align="center">
+  <img src="docs/images/agent-workspaces.jpg" width="720"
+    alt="左边是打开了小维助手的手机：Antigravity 在自己的终端里处理 Claude Code 发来的消息，上方是其他智能体的标签页。右边是 Claude Code、Codex、Pi 和 Antigravity 围成一圈，互相发送消息">
+</p>
+
+在手机上并排运行 Claude Code、Codex、Pi、Antigravity 和普通 Shell，每个都有自己的终端，还能像团队一样合作。你只要用平常的话跟其中一个说，例如：
+
+> 用 Go 给我写一个图书馆应用。你当老板：雇 Codex 写后端，Pi 写借阅，Antigravity 做界面。让它们互相检查。做好后，像真人一样在这部手机上借一本书。
+
+在我们的[演示视频](https://www.bilibili.com/video/BV1F12FzvEML)里，类似的一句话用 16 分钟变成了能用的应用：几个智能体分工写代码、互相检查，还在手机上亲自试用，一共找出并修好了 14 个问题。
+
+- **它们能互相交流。** 一个智能体可以向另一个提问、检查它的工作，或再叫一个帮手。每条消息你都能看到。消息不会插进你正在输入的内容，也不会替你回答该由你决定的问题。
+- **谁需要你，一眼就知道。** **工作区** 标签页显示谁在工作、谁已完成、谁在等你；小维助手不在前台时会发通知。
+- **你允许后，它们能使用手机。** 打开 **允许智能体使用手机**，它们会直接打开并操作你的应用。你可以查看、暂停和停止，遇到发送、支付、删除会先问你。
+
+开始使用：打开 **设置 → 智能体工作区**。应用会一步一步带你设置 Termux，每步只需点按，几分钟就好。然后点 **+**，选一个智能体，用你自己的账号登录；还没安装的会当场安装。Claude Code 还需要 Ubuntu，也会自动装好。
+
+每个智能体用它自己的账号和套餐，不用你在小维助手里设置的 AI 服务。一个团队比单个智能体更快用完额度。
+
+工作原理见 [docs/AGENT_OS.md](docs/AGENT_OS.md)（英文）。
 
 ## AI 网关（magpie）
 
@@ -132,6 +151,7 @@ AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Ter
 - **长任务运行中也能调整：** 你的消息会在模型的下一步送达。如果这一步是一条看起来卡住的长命令，点 **立即读取**，命令转到后台继续运行，模型就能读到你的话、检查进度并及时调整。
 - **同时进行多个对话，** 每个都在后台运行、保留历史；还有一个总管对话，可以用打字或语音替你开始、查看和停止它们。
 - **手机任务：** 它能操作你的应用，遇到发送、支付、删除这类操作会先问你。在手机上完成一次无线调试配对后（不需要电脑或 root），每个任务都有自己的虚拟屏幕，可以多个任务同时运行，不影响你使用手机。
+- **智能体工作区：** Claude Code、Codex、Pi、Antigravity 和 Shell 在 Termux 中并排运行，像团队一样合作。默认关闭（[详见](#智能体工作区)）。
 - **中英文界面。**
 
 ## 隐私与安全
@@ -150,18 +170,20 @@ AI 网关是可选的，它把你的手机变成 AI 网关。小维助手在 Ter
 | 设置 Linux 命令 | [docs/TERMUX.md](docs/TERMUX.md) |
 | 用 Telegram 找它 | [docs/TELEGRAM.md](docs/TELEGRAM.md) |
 | 使用 AI 网关 | [AI 网关](#ai-网关magpie) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#where-the-ai-providers-come-from) |
+| 并排运行编程智能体 | [智能体工作区](#智能体工作区) · [docs/AGENT_OS.md](docs/AGENT_OS.md) |
 | 了解整体架构 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 看已完成和接下来的工作 | [docs/PROGRESS.md](docs/PROGRESS.md) · [docs/ROADMAP.md](docs/ROADMAP.md) |
 | 参与贡献 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## 开发
 
-需要：Android SDK（platform 37）、[`.nvmrc`](.nvmrc) 指定版本的 Node 和 npm，以及 JDK。
+需要：Android SDK（platform 37）、[`.nvmrc`](.nvmrc) 指定版本的 Node 和 npm、[`wei/go.mod`](wei/go.mod) 指定版本的 Go，以及 JDK。
 
 ```bash
 ./gradlew assembleDebug          # 同时打包 Pi（pi-host/）和 DeepSeek Harness 桥接（dsh-host/）
 ./gradlew testDebugUnitTest lint
 cd pi-host && npm test           # 内置智能体的端到端测试
+cd wei && go test .              # 运行智能体工作区的程序（需要 tmux）
 cd dsh-host && npm test          # dsh 桥接测试；设置 DSH_RUN 和 DSH_HOME 后针对真实的 dsh 运行
 ```
 
