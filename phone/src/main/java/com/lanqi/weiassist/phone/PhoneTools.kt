@@ -11,16 +11,20 @@ import java.util.concurrent.ConcurrentHashMap
  *   two), and the screen read is remembered so a later tap can be judged by its button's label.
  * - [check]: before every tool call of a phone session. A tap on an irreversible button (Send, Pay, Delete…)
  *   needs the user's OK. So does a blind tap or Enter after text was typed into a field read_screen can't see
- *   (WeChat hides its screen). An action repeated over and over without effect is refused ([stuck]), and after
+ *   (WeChat hides its screen), unless the user has settled that nobody asks ([free]). An action repeated over and over without effect is refused ([stuck]), and after
  *   [PhonePolicy.MAX_STEPS] actions nothing more is done: the model then reports how far it got.
  *
  * [run] does one raw action on the session's screen (the app's PhoneActions, with its screen and pause rules)
  * and returns its text. Where the screen can't be read (a game, WeChat, a web page that draws itself), an action also returns its picture, packed
  * after the text ([Shot.split] takes them apart): the model would ask for it next, and each question costs it seconds.
  */
-class PhoneTools(private val run: suspend (session: String, action: String, args: JSONObject) -> String) {
-    /** What a confirmation card shows: the button's label (empty when the app hides it) and what was typed. */
-    data class Confirmation(val label: String, val blind: Boolean, val typed: List<String>)
+class PhoneTools(
+    /** Whether the user has settled that [session] may press a button like [label] without a question; [label] is empty for a spot that [app] (its package) hides. */
+    private val free: (session: String, app: String, label: String) -> Boolean = { _, _, _ -> false },
+    private val run: suspend (session: String, action: String, args: JSONObject) -> String,
+) {
+    /** What a confirmation card shows: the button's label (empty when the app hides it), what was typed, and for a [blind] one the [app] it is in. */
+    data class Confirmation(val label: String, val blind: Boolean, val typed: List<String>, val app: String = "")
 
     /** One task's memory: the last screen read, what was typed, whether typing was blind, the actions taken. */
     private class Task {
@@ -113,7 +117,9 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
 
     private suspend fun step(session: String, t: Task, screen: Elements, s: JSONObject, brief: Boolean): String {
         suspend fun act(action: String, a: JSONObject) = act(session, action, a)
-        fun judge(label: String, blind: Boolean) { if (PhonePolicy.risky(label) || blind) throw NotDone(PhonePolicy.ASK_ALONE) }
+        suspend fun judge(label: String, blind: Boolean) {
+            if (PhonePolicy.risky(label) && !free(session, "", label) || blind && !free(session, front(session), "")) throw NotDone(PhonePolicy.ASK_ALONE)
+        }
         val what = VERBS.filter(s::has)
         if (what.size > 1) throw NotDone("it is ${what.joinToString(" and ")} at once; make them steps of their own")
         val hold = s.optLong("hold_ms", 0)
@@ -229,7 +235,8 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
             tool == "tap" || tool == "long_press" && args.id() != null -> label = PhonePolicy.labelOf(args.id()?.let { t.screen[it] } ?: "")
             tool in PLACED -> {
                 val labels = pressed(tool, args).map { (x, y) -> run(session, "label_at", JSONObject().put("x", x).put("y", y)) }
-                label = labels.firstOrNull(PhonePolicy::risky).orEmpty()
+                val risky = labels.filter(PhonePolicy::risky)
+                label = risky.firstOrNull { !free(session, "", it) } ?: risky.firstOrNull().orEmpty()
                 blind = label.isEmpty() && t.blindTyped && labels.any(String::isBlank)
             }
             tool == "press_key" && args.optString("key") == "enter" && t.blindTyped -> blind = true
@@ -241,10 +248,15 @@ class PhoneTools(private val run: suspend (session: String, action: String, args
             else -> return null
         }
         if (!blind && !PhonePolicy.risky(label)) return null
+        val app = if (blind) front(session) else ""
+        if (free(session, app, if (blind) "" else label)) return null
         // blindTyped stays set even when allowed: nothing can tell whether the tap hit Send (a moved button, a
         // miss), so every unreadable tap after blind typing asks until the task ends.
-        return if (confirm(Confirmation(label, blind, typed))) null else PhonePolicy.DECLINED
+        return if (confirm(Confirmation(label, blind, typed, app))) null else PhonePolicy.DECLINED
     }
+
+    /** The package of the app now in front, or something no app is called when that can't be read. */
+    private suspend fun front(session: String): String = run(session, "front", JSONObject())
 
     /** Whether a call blocked with [blocked] leaves the task running: to try another way, or to say how far it got. */
     fun mayReport(session: String, blocked: String): Boolean = when (blocked) {

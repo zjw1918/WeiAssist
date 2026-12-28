@@ -170,6 +170,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     fun showPreviews(on: Boolean) { showPreviews = on; prefs.edit().putBoolean("showLivePreviews", on).apply() }
 
+    /** Apps where taps on hidden spots aren't asked about; chosen on the card, taken back in Settings. */
+    fun hiddenTapApps(): Set<String> = com.lanqi.weiassist.agent.Confirmations.hiddenOk(prefs)
+    fun askHiddenTaps() = com.lanqi.weiassist.agent.Confirmations.askHidden(prefs)
+
     /** What the file tools may reach (read by the agent on every call; a session's tools and prompt when it starts). */
     var fileAccess by mutableStateOf(com.lanqi.weiassist.agent.FileTools.Level.of(prefs.getString(com.lanqi.weiassist.agent.FileTools.SETTING, null)))
         private set

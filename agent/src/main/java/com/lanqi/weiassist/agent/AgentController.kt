@@ -73,7 +73,9 @@ class AgentController(context: Context) {
     private val tools = ToolHost()
     private val phone = PhoneActions(appContext).also { it.beforeOpen = workspaces::beforeOpen }
     /** The phone tools' behavior and safety, for every core (see PhoneTools). */
-    private val phoneTools = com.lanqi.weiassist.phone.PhoneTools(::runPhone)
+    private val phoneTools = com.lanqi.weiassist.phone.PhoneTools(free = { id, app, label ->
+        Confirmations.free(label, app, Confirmations.hiddenOk(prefs), agent = id in panePhone.using.value && workspaces.actFreely.value)
+    }, run = ::runPhone)
     /** Sessions the supervisor started in its current task (see ToolRouter.MAX_CREATES). */
     private val creates = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /**
@@ -543,7 +545,8 @@ class AgentController(context: Context) {
         val asks = listOfNotNull<suspend () -> Boolean?>(
             AgentAccessibilityService.instance?.let { card ->
                 suspend {
-                    card.confirm(head, title, appContext.getString(R.string.confirm_typed), detail, danger = payment || c.blind)
+                    card.confirm(head, title, appContext.getString(R.string.confirm_typed), detail, danger = payment || c.blind,
+                        onAlways = if (c.blind && c.app.isNotEmpty()) ({ Confirmations.allowHidden(prefs, c.app) }) else null)
                         .also { if (answered(card, it)) said.set(it) }
                 }
             },

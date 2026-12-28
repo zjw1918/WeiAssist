@@ -18,7 +18,7 @@ import android.widget.TextView
 /**
  * The card that asks the user to allow a tap, floating at the bottom of the screen over whatever app is in front:
  * a badge and the session it is for, the question, what was typed (scrolling inside a capped box, however long it
- * is, so the buttons always stay on screen), and Cancel / Allow. [danger] (a payment, or a spot the app can't see)
+ * is, so the buttons always stay on screen), and Cancel / Allow, with "always" between them where that can be chosen. [danger] (a payment, or a spot the app can't see)
  * makes Allow red. Plain views: it is drawn from the accessibility service, outside any activity.
  */
 internal object ConfirmCard {
@@ -36,7 +36,7 @@ internal object ConfirmCard {
 
     fun build(
         context: Context, title: String, session: String, detailLabel: String, detail: String, danger: Boolean,
-        onAnswer: (Boolean) -> Unit,
+        onAlways: (() -> Unit)?, onAnswer: (Boolean) -> Unit,
     ): View {
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val p = Palette(dark)
@@ -100,20 +100,22 @@ internal object ConfirmCard {
             })
         }
 
-        // Cancel and Allow, side by side, the same size.
+        // Side by side, the same size: a phone on its side has no room for another row.
         card.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 16.dp(), 0, 0)
-            fun button(label: Int, bg: Int, fg: Int, answer: Boolean) = TextView(context).apply {
-                text = context.getString(label); textSize = 16f; setTextColor(fg); typeface = Typeface.DEFAULT_BOLD
+            fun button(label: Int, bg: Int, fg: Int, size: Float = 16f, onClick: () -> Unit) = TextView(context).apply {
+                text = context.getString(label); textSize = size; setTextColor(fg); typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 background = RippleDrawable(ColorStateList.valueOf(0x33000000), rounded(bg, 14), rounded(Color.BLACK, 14))
                 isClickable = true; isFocusable = false
-                setOnClickListener { onAnswer(answer) }
+                setOnClickListener { onClick() }
             }
-            addView(button(R.string.confirm_cancel, p.quiet, p.text, false),
+            addView(button(R.string.confirm_cancel, p.quiet, p.text) { onAnswer(false) },
                 LinearLayout.LayoutParams(0, 50.dp(), 1f).apply { marginEnd = 6.dp() })
-            addView(button(R.string.confirm_allow, tone, p.onAccent, true),
+            if (onAlways != null) addView(button(R.string.confirm_always, p.quiet, p.text, 14f) { onAlways(); onAnswer(true) },
+                LinearLayout.LayoutParams(0, 50.dp(), 1f).apply { marginStart = 6.dp(); marginEnd = 6.dp() })
+            addView(button(R.string.confirm_allow, tone, p.onAccent) { onAnswer(true) },
                 LinearLayout.LayoutParams(0, 50.dp(), 1f).apply { marginStart = 6.dp() })
         })
 

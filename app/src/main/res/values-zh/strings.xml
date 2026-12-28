@@ -288,6 +288,9 @@
     <string name="show_live_screens_hint">看手机任务在各自的屏幕上工作。</string>
     <string name="web_fetch_local">读取本地地址</string>
     <string name="web_fetch_local_hint">允许助手读取本机和局域网上的网页，例如 localhost:8080 上的开发服务器。不需要时请保持关闭：网页可能会诱导助手读取这些地址。</string>
+    <string name="hidden_taps">看不清的按钮：不再询问</string>
+    <string name="hidden_taps_hint">在%1$s中，即使刚输入过内容，点击看不清的位置也不再询问。</string>
+    <string name="hidden_taps_ask">恢复询问</string>
     <string name="file_access">文件访问</string>
     <string name="file_access_off">关闭</string>
     <string name="file_access_off_hint">不使用文件工具。</string>
@@ -650,7 +653,9 @@
     <string name="ws_enable">智能体工作区</string>
     <string name="ws_enable_hint">在 Termux 中并排运行多个编程智能体和 Shell，每个都有自己的终端，并显示在单独的标签页中。</string>
     <string name="ws_phone">允许智能体使用手机</string>
-    <string name="ws_phone_hint">它们会直接打开并操作手机上的应用。你可以在它的终端里查看、暂停和停止；发送、付款或删除前仍会先问你。</string>
+    <string name="ws_phone_hint">它们会直接打开并操作手机上的应用。你可以在它的终端里查看、暂停和停止。</string>
+    <string name="ws_act_freely">发送或删除前不再询问</string>
+    <string name="ws_act_freely_hint">关闭时：发送、付款、删除前，以及输入内容后点击应用隐藏的位置前，都会先问你。开启后：只在能识别出的付款按钮前询问。</string>
     <string name="ws_end_with_app">随小维助手一起结束</string>
     <string name="ws_end_with_app_hint">关闭时：退出小维助手后它们继续运行。</string>
     <string name="ws_trust_note">它们都以 Termux 的身份运行，因此彼此能读取对方的文件和登录信息。</string>

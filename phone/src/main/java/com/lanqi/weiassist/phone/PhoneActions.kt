@@ -118,7 +118,7 @@ class PhoneActions(private val context: Context) {
         // (A session on a virtual display has a screen of its own: the user looking at the app is no reason to wait.)
         val waitStart = android.os.SystemClock.elapsedRealtime()
         var waitedForUser = false
-        while (target is Target.Main && m.getString("action") !in setOf("open_app", "label_at") && svc.ownAppInFront()) {
+        while (target is Target.Main && m.getString("action") !in setOf("open_app", "label_at", "front") && svc.ownAppInFront()) {
             // The task itself hasn't left 小维助手 yet (it just started, or open_app failed): waiting would never end.
             val before = lastFront[m.optString("session")]
             if (before == null || before == context.packageName) return NOT_LEFT_YET
@@ -253,6 +253,7 @@ class PhoneActions(private val context: Context) {
             }
             "open_app" -> openOnDisplay(svc, t, a.optString("app"), a.optString("url")).settled(maxMs = 5_000)
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"), d)
+            "front" -> svc.frontApp(d)
             else -> "unknown action"
         }
     }
@@ -378,6 +379,7 @@ class PhoneActions(private val context: Context) {
             "press_key" -> (if (a.getString("key") == "enter") (if (svc.imeEnter(null)) "pressed enter" else NO_ENTER) else svc.pressKey(a.getString("key"))).settled()
             "open_app" -> openApp(svc, a)
             "label_at" -> svc.labelAt(a.getInt("x"), a.getInt("y"))
+            "front" -> svc.frontApp()
             else -> "unknown action"
         }
     }
@@ -551,7 +553,7 @@ class PhoneActions(private val context: Context) {
         /** Actions on a place on the screen, not on an element of it. */
         private val BY_PLACE = setOf("tap_at", "drag", "gesture")
         /** What only looks, or waits: that disturbs nobody. */
-        private val LOOKING = setOf("read_screen", "read_text", "label_at", "screenshot", "settle", "watch", "pause")
+        private val LOOKING = setOf("read_screen", "read_text", "label_at", "front", "screenshot", "settle", "watch", "pause")
         /** Actions that can open the notification shade. */
         private val OPENS_PANEL = setOf("swipe", "drag", "gesture", "press_key")
         /** How long a task waits for the user to close the shade. */

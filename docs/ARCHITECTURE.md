@@ -108,7 +108,8 @@ turns a core's features off because another core lacks them. The contract is in 
   `PhonePolicy.openable` allows. `screenshot` can show a part (`Shot.Area`), and `read_screen` one element's whole text.
   `wait` with a point ends when that place looks different (`Look`).
   On the phone's own screen an action waits while the user touches it (`UserTouch`, `PhoneActions.awaitUser`).
-  `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field), refuses an
+  `before_tool` asks the user about irreversible taps (and blind ones after typing into a hidden field, until the user
+  picks "Always in this app" on the card: `Confirmations.hiddenOk`, taken back in Settings → Phone), refuses an
   action repeated without effect (10 times; 25 where the screen can't be read), and stops a task after 500 actions; the
   model then reports. A core only declares the tools to its model, and may prune old screens from its context
   (they follow `PhonePolicy.SCREEN_NOW`).

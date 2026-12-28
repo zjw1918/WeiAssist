@@ -497,6 +497,9 @@ class AgentAccessibilityService : AccessibilityService() {
         return if (ok) "swiped $direction" else "swipe failed"
     }
 
+    /** The package in front on [display], or "" when that can't be told. */
+    fun frontApp(display: Int = 0): String = rootOf(display)?.packageName?.toString().orEmpty()
+
     /** What a tap at (x, y) on [display] would hit: the text of the clickable element there (for the confirm hook). */
     fun labelAt(x: Int, y: Int, display: Int = 0): String {
         val root = rootOf(display) ?: return ""
@@ -579,11 +582,12 @@ class AgentAccessibilityService : AccessibilityService() {
      * A confirmation card drawn on top of whatever app is in front. Accessibility services may add
      * TYPE_ACCESSIBILITY_OVERLAY windows without the "display over other apps" permission. On the main thread, whoever
      * asks: only Pi's calls come there by themselves, and Android doesn't add a window from a thread without a looper.
+     * With [onAlways] it has a third button, which calls it and allows.
      */
-    suspend fun confirm(title: String, session: String, detailLabel: String, detail: String, danger: Boolean): Boolean = withContext(Dispatchers.Main) {
+    suspend fun confirm(title: String, session: String, detailLabel: String, detail: String, danger: Boolean, onAlways: (() -> Unit)? = null): Boolean = withContext(Dispatchers.Main) {
         val answer = CompletableDeferred<Boolean>()
         val wm = getSystemService(WindowManager::class.java)
-        val card = ConfirmCard.build(this@AgentAccessibilityService, title, session, detailLabel, detail, danger) { answer.complete(it) }
+        val card = ConfirmCard.build(this@AgentAccessibilityService, title, session, detailLabel, detail, danger, onAlways) { answer.complete(it) }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,

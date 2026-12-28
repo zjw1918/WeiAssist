@@ -45,4 +45,16 @@ class ConfirmationsTest {
         listOf("Send", "Delete", "发送", "Payment methods and a long label here", "").forEach { assertFalse(it, Confirmations.isPayment(it)) }
         assertEquals(false, Confirmations.isPayment("Reply"))
     }
+
+    @Test fun `an agent that may act freely is asked about payments only`() {
+        assertTrue(Confirmations.free("Send", "", emptySet(), agent = true))
+        assertTrue(Confirmations.free("删除", "", emptySet(), agent = true))
+        assertTrue(Confirmations.free("", "chat", emptySet(), agent = true))
+        assertFalse(Confirmations.free("Pay", "", emptySet(), agent = true))
+        assertFalse(Confirmations.free("立即支付", "", emptySet(), agent = true))
+        // Without it: only spots an app hides, where the user chose "always".
+        assertTrue(Confirmations.free("", "game", setOf("game"), agent = false))
+        assertFalse(Confirmations.free("", "chat", setOf("game"), agent = false))
+        assertFalse(Confirmations.free("Send", "", setOf("game"), agent = false))
+    }
 }

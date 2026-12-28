@@ -291,6 +291,9 @@
     <string name="show_live_screens_hint">Watch phone tasks work on their own screens.</string>
     <string name="web_fetch_local">Read local addresses</string>
     <string name="web_fetch_local_hint">Let the assistant fetch pages from this phone and your local network, e.g. a dev server on localhost:8080. Keep it off unless you need it: a web page could ask the assistant to read them.</string>
+    <string name="hidden_taps">Hidden buttons: no questions</string>
+    <string name="hidden_taps_hint">In %1$s, WeiAssist taps spots it can\'t read without asking, also after typing.</string>
+    <string name="hidden_taps_ask">Ask again</string>
     <string name="file_access">File access</string>
     <string name="file_access_off">Off</string>
     <string name="file_access_off_hint">No file tools.</string>
@@ -657,7 +660,9 @@
     <string name="ws_enable">Agent workspaces</string>
     <string name="ws_enable_hint">Run coding agents and shells side by side in Termux, each in its own terminal, in a tab of their own.</string>
     <string name="ws_phone">Let agents use the phone</string>
-    <string name="ws_phone_hint">They open and operate its apps themselves. You can watch, pause and stop it in the agent\'s terminal, and are still asked before Send, Pay or Delete.</string>
+    <string name="ws_phone_hint">They open and operate its apps themselves. You can watch, pause and stop it in the agent\'s terminal.</string>
+    <string name="ws_act_freely">Don\'t ask before they send or delete</string>
+    <string name="ws_act_freely_hint">Off: you are asked before Send, Pay or Delete, and before taps an app hides once something was typed. On: only before a payment button they can read.</string>
     <string name="ws_end_with_app">End them with WeiAssist</string>
     <string name="ws_end_with_app_hint">Off: they keep running when you close WeiAssist.</string>
     <string name="ws_trust_note">They all run as Termux, so each can read the files and sign-ins of the others.</string>

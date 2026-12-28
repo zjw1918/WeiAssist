@@ -22,13 +22,15 @@ class PhoneToolsTest {
         val says = mutableMapOf("tap_at" to "tapped", "drag" to "dragged")
         /** The screen each action leaves, by how often one was done. */
         var leaves: (action: String, args: JSONObject) -> String? = { _, _ -> null }
-        val tools = PhoneTools { _, action, args ->
+        var free: (app: String, label: String) -> Boolean = { _, _ -> false }
+        val tools = PhoneTools(free = { _, app, label -> free(app, label) }) { _, action, args ->
             actions += action to args.toString()
             leaves(action, args)?.let { screen = it }
             when (action) {
                 "read_screen" -> screen
                 "label_at" -> labels[args.getInt("x")] ?: labelAt
                 "screenshot" -> shot
+                "front" -> screen.substringAfter("app: ").takeWhile { !it.isWhitespace() }
                 in says -> says.getValue(action)
                 else -> "did $action"
             }
@@ -329,10 +331,39 @@ class PhoneToolsTest {
         assertEquals(3, f.asked.size)
     }
 
+    @Test fun `in an app where the user said always, hidden spots aren't asked about, but a Send button is`() = runBlocking {
+        val f = Fake(screen = "app: game\n").apply { free = { app, label -> label.isEmpty() && app == "game" } }
+        f.tools.call("s", "type_text", args("text" to "法术"))
+        assertNull(f.check("tap_at", args("x" to 1, "y" to 2)))
+        assertNull(f.check("press_key", args("key" to "enter")))
+        assertNull(f.check("type_text", args("text" to "法术", "submit" to true)))
+        assertTrue("not done" !in f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2))))
+        assertTrue(f.asked.isEmpty())
+        f.labelAt = "Send"
+        f.check("tap_at", args("x" to 1, "y" to 2))
+        assertEquals("Send", f.asked.single().label)
+        // Another app in front asks as before.
+        f.labelAt = ""; f.screen = "app: chat\n"
+        f.check("tap_at", args("x" to 1, "y" to 2))
+        assertEquals("chat", f.asked.last().app)
+        assertTrue("not done" in f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2))))
+    }
+
+    @Test fun `a button the user freed is pressed without a question, in a batch too, any other still asks`() = runBlocking {
+        val f = Fake(labelAt = "Send").apply { free = { _, label -> label != "Pay" } }
+        assertNull(f.check("tap_at", args("x" to 1, "y" to 2)))
+        assertTrue("not done" !in f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2))))
+        assertTrue(f.asked.isEmpty())
+        f.labelAt = "Pay"
+        f.check("tap_at", args("x" to 1, "y" to 2))
+        assertEquals("Pay", f.asked.single().label)
+        assertTrue("not done" in f.tools.call("s", "steps", turn(args("x" to 1, "y" to 2))))
+    }
+
     @Test fun `typing blind with submit asks first, with the text on the card`() = runBlocking {
         val f = Fake()
         f.check("type_text", args("text" to "hi", "submit" to true))
-        assertEquals(PhoneTools.Confirmation("", blind = true, typed = listOf("field: hi")), f.asked.single())
+        assertEquals(PhoneTools.Confirmation("", blind = true, typed = listOf("field: hi"), app = "x"), f.asked.single())
         // Into a known field, with nothing typed blind before: no question.
         assertNull(Fake().let { g -> g.check("type_text", args("id" to 3, "text" to "example.com", "submit" to true)).also { assertTrue(g.asked.isEmpty()) } })
     }

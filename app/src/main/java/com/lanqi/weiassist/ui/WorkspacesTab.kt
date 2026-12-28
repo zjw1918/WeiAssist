@@ -442,6 +442,14 @@ fun WorkspacesSection(vm: AppViewModel, onOpen: () -> Unit) {
                 title = stringResource(R.string.ws_phone), description = stringResource(R.string.ws_phone_hint),
                 onClick = { w.setPhone(!phone) }, trailing = { SmallSwitch(checked = phone, onCheckedChange = w::setPhone) },
             )
+            if (phone) {
+                val free by w.actFreely.collectAsStateWithLifecycle()
+                GroupDivider()
+                GroupRow(
+                    title = stringResource(R.string.ws_act_freely), description = stringResource(R.string.ws_act_freely_hint),
+                    onClick = { w.setActFreely(!free) }, trailing = { SmallSwitch(checked = free, onCheckedChange = w::setActFreely) },
+                )
+            }
             GroupDivider()
             GroupRow(
                 title = stringResource(R.string.ws_end_with_app), description = stringResource(R.string.ws_end_with_app_hint),

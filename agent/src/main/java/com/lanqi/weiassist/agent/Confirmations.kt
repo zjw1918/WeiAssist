@@ -12,6 +12,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  * unit-tested (ConfirmationsTest).
  */
 object Confirmations {
+    private const val HIDDEN_OK = "hiddenTapApps"
+    /** The apps (packages) where a tap on a spot the app hides is never asked about: the user chose it on the card. */
+    fun hiddenOk(prefs: android.content.SharedPreferences): Set<String> = prefs.getStringSet(HIDDEN_OK, null).orEmpty()
+    fun allowHidden(prefs: android.content.SharedPreferences, app: String) = prefs.edit().putStringSet(HIDDEN_OK, hiddenOk(prefs) + app).apply()
+    /**
+     * Whether a button is pressed without asking: any but a payment by a workspace's [agent] the user lets act freely, and
+     * for everyone a spot (no [label]) in an app of [hiddenOk].
+     */
+    fun free(label: String, app: String, hiddenOk: Set<String>, agent: Boolean) = agent && !isPayment(label) || label.isEmpty() && app in hiddenOk
+
+    /** Ask again in every app. */
+    fun askHidden(prefs: android.content.SharedPreferences) = prefs.edit().remove(HIDDEN_OK).apply()
+
     /**
      * Ask every one of [asks] at the same time; the first real answer wins and the other questions are
      * withdrawn (cancelled). An ask returns null when it can't ask (or failed): then the others decide.

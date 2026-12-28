@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -33,6 +34,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lanqi.weiassist.AppViewModel
 import com.lanqi.weiassist.BuildConfig
@@ -108,6 +111,19 @@ fun SettingsTab(vm: AppViewModel, s: AgentState, openWorkspaces: () -> Unit) {
                     onClick = { vm.webFetchLocal(!vm.webFetchLocal) },
                     trailing = { SmallSwitch(checked = vm.webFetchLocal, onCheckedChange = vm::webFetchLocal) },
                 )
+                // Chosen on a confirmation card while another app was in front: read again on coming back.
+                var hiddenOk by remember { mutableStateOf(vm.hiddenTapApps()) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hiddenOk = vm.hiddenTapApps() }
+                if (hiddenOk.isNotEmpty()) {
+                    GroupDivider()
+                    val names = remember(hiddenOk) {
+                        hiddenOk.map { p -> runCatching { ctx.packageManager.run { getApplicationLabel(getApplicationInfo(p, 0)).toString() } }.getOrDefault(p) }.sorted()
+                    }
+                    GroupRow(
+                        title = stringResource(R.string.hidden_taps), description = stringResource(R.string.hidden_taps_hint, names.joinToString(", ")),
+                        trailing = { TextButton(onClick = { vm.askHiddenTaps(); hiddenOk = emptySet() }) { Text(stringResource(R.string.hidden_taps_ask)) } },
+                    )
+                }
             }
 
             FileAccessSection(vm)

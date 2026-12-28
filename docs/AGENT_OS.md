@@ -260,7 +260,9 @@ Claude Code ── MCP ── wei mcp PANE ── wei serve ── WeiAssist: Pa
   `wei mcp` lists no tools until the user allows them, then tells the agent to look again. How to use them is in `wei/phone.md`.
 - **There is no session or chat for it.** The agent's terminal is the whole of it: a bar there says that it uses the phone, with Pause and
   Stop, and Show where it has a screen of its own; the notification has Stop too. `PanePhone` gives each call the same checks and the
-  question before Send, Pay or Delete as WeiAssist's own assistant gets. Because those checks are in the app, Claude Code and Codex don't
+  question before Send, Pay or Delete as WeiAssist's own assistant gets. **Don't ask before they send or delete** (off by default, beside the
+  switch above) leaves only the question before a payment button that can be read. An agent's own auto mode doesn't look at these taps: `wei/agent.sh`
+  allows it the phone tools beforehand. Because those checks are in the app, Claude Code and Codex don't
   ask once more for each tap. Antigravity does, by its own rules.
 - **A use lasts from an agent's first call until its turn is over,** or 5 minutes without a call: then the screen is free for others.
   Stop holds until the agent's turn has ended.

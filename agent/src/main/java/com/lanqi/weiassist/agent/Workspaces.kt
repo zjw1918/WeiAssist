@@ -63,6 +63,11 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
     val phone: StateFlow<Boolean> = _phone.asStateFlow()
     fun setPhone(on: Boolean) { prefs.edit().putBoolean(KEY_PHONE, on).apply(); _phone.value = on }
 
+    private val _actFreely = MutableStateFlow(prefs.getBoolean(KEY_ACT_FREELY, false))
+    /** They press Send, Delete and buttons an app hides without a question to the user; a payment is still asked about. */
+    val actFreely: StateFlow<Boolean> = _actFreely
+    fun setActFreely(on: Boolean) { prefs.edit().putBoolean(KEY_ACT_FREELY, on).apply(); _actFreely.value = on }
+
     private val guard = TermuxGuard(app, termux)
     /** An app is about to be opened on the phone's own screen (see [TermuxGuard.shield]). */
     suspend fun beforeOpen(pkg: String): String? = guard.shield(pkg)
@@ -307,6 +312,7 @@ class Workspaces(context: Context, private val termux: Termux, private val scope
         private const val TAG = "Workspaces"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_PHONE = "phone"
+        private const val KEY_ACT_FREELY = "act_freely"
         private const val KEY_END_WITH_APP = "end_with_app"
         private const val DIR = "\${HOME}/.weiassist-os"
         private const val NOT_THERE = 10
